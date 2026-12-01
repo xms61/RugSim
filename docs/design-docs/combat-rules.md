@@ -31,6 +31,13 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | An Item "can crit" (`TCardConditionalCanCrit`) when one of its abilities deals Damage, Burn, Poison or Shield, the effects a crit multiplies | assumed |
 | Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
 | An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
+| A triggered ability (when an Item is used, crits or performs an effect, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item, doesn't repeat for multicast, and rolls its own crit against its Item's `CritChance` | assumed |
+| "When the Fight starts" abilities with a `CombatType` fire only in that kind of Fight; RugSim's Fights against Archetypes and Monsters are PVE | data (CombatType), assumed (PVE) |
+| When triggered abilities keep setting each other off, the engine stops after 200 in one moment and reports it | assumed |
+| A "performed" trigger fires once for each target of the action (an Item that Slows two Items sets off "when you Slow" twice), and fires even when the effect came to 0, such as a Heal at full Health | assumed |
+| The abilities of one use, and the abilities triggered by one happening, resolve by `Priority` (Immediate, Highest, High, Medium, Low, Lowest), then in the order the card or Board lists them; an ability without one counts as Medium. Abilities triggered by different happenings in the same moment resolve in the order those happened | data (Priority), assumed (resolution order) |
+| An effect's amount never goes below 0, even after attribute changes take more than it had; attributes that aren't amounts, such as `FlatCooldownReduction`, may go negative | assumed |
+| An action that changes an attribute reads its amount when it applies; the change lasts the rest of the Fight (also for "until the end of the day or hour", which outlast a Fight), or for `DurationInMs`, and applies before auras: adds first, then multiplies | assumed |
 | A crit multiplies an Item's weapon Damage, Burn, Poison and Shield by `CritPercentMultiplier` (200%, so double) | owner (what crits), data (200%) |
 | Heal and Regen don't crit (the owner's list leaves them out) | assumed |
 | Each use of an Item rolls for a crit once, against its `CritChance` | assumed |

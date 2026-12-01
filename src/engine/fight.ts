@@ -70,6 +70,8 @@ export interface FightInput {
   seed: number;
   /** Where the timeline ends when no one goes down; 90 s by the owner's choice. */
   maxMs?: number;
+  /** Against a Monster or Archetype (PVE, the default) or another player's Build (PVP). */
+  combatType?: 'PVE' | 'PVP';
 }
 
 export interface SideState {
@@ -125,6 +127,7 @@ export type EventKind =
   | 'slow'
   | 'freeze'
   | 'charge'
+  | 'modify'
   | 'burnTick'
   | 'poisonTick'
   | 'regenTick'
@@ -172,6 +175,42 @@ const CRITTABLE = new Set([
 const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerHeal', 'TActionPlayerRegenApply']);
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
+const MODIFY = 'TActionCardModifyAttribute';
+const TRIGGER_CAP_PER_STEP = 200;
+/** The trigger that fires when a card performs each action. */
+const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
+  TActionCardSlow: 'TTriggerOnCardPerformedSlow',
+  TActionCardHaste: 'TTriggerOnCardPerformedHaste',
+  TActionCardFreeze: 'TTriggerOnCardPerformedFreeze',
+  TActionCardCharge: 'TTriggerOnCardPerformedCharge',
+  TActionPlayerDamage: 'TTriggerOnCardPerformedDamage',
+  TActionPlayerBurnApply: 'TTriggerOnCardPerformedBurn',
+  TActionPlayerPoisonApply: 'TTriggerOnCardPerformedPoison',
+  TActionPlayerShieldApply: 'TTriggerOnCardPerformedShield',
+  TActionPlayerHeal: 'TTriggerOnCardPerformedHeal',
+  TActionPlayerRegenApply: 'TTriggerOnCardPerformedRegen',
+};
+const CARD_PERFORMED = new Set(['Slow', 'Haste', 'Freeze', 'Charge'].map((k) => `TTriggerOnCardPerformed${k}`));
+const TRIGGERS = new Set([
+  'TTriggerOnCardFired',
+  'TTriggerOnItemUsed',
+  'TTriggerOnCardCritted',
+  'TTriggerOnFightStarted',
+  'TTriggerOr',
+  ...Object.values(PERFORMED_TRIGGER),
+]);
+const DURATIONS = new Set(['TDeterminantDuration', 'TCombatDuration']);
+/** Durations that outlast a Fight, so a change with one lasts the rest of it. */
+const LASTING_DURATIONS = new Set(['UntilEndOfCombat', 'UntilEndOfDay', 'UntilEndOfHour']);
+/** The order abilities triggered by the same moment resolve in (docs/GAME_DATA.md, Priority). */
+const PRIORITY_RANK: Readonly<Record<string, number>> = {
+  Immediate: 0,
+  Highest: 1,
+  High: 2,
+  Medium: 3,
+  Low: 4,
+  Lowest: 5,
+};
 const OPERATIONS = new Set(['Add', 'Subtract', 'Multiply']);
 const SIZES = ['', 'Small', 'Medium', 'Large'];
 
@@ -181,6 +220,22 @@ interface Ability {
   id: string;
   action: Json;
   prerequisites: unknown;
+  /** Lower resolves first; an ability without a Priority counts as Medium. */
+  rank: number;
+}
+
+/** A change an action made to a card's attributes, until `until` ms (Infinity: the rest of the Fight). */
+interface Modifier {
+  attribute: string;
+  operation: string;
+  value: number;
+  until: number;
+}
+
+interface Listener {
+  state: CardState;
+  ability: Ability;
+  trigger: Json;
 }
 
 interface CardState {
@@ -194,6 +249,7 @@ interface CardState {
   slowUntil: number;
   freezeUntil: number;
   fired: Ability[];
+  modifiers: Modifier[];
 }
 
 interface Aura {
@@ -237,19 +293,49 @@ function prerequisitesProblem(prerequisites: unknown): string | null {
   return Array.isArray(prerequisites) ? firstProblem(...prerequisites.map(prerequisiteProblem)) : null;
 }
 
+/** Why the engine can't listen for a trigger yet, or null when it can. */
+function triggerProblem(trigger: unknown): string | null {
+  const t = (trigger ?? {}) as Json;
+  const type = String(t.$type);
+  if (!TRIGGERS.has(type)) return `trigger ${type} is not simulated yet`;
+  if (type === 'TTriggerOr') {
+    const inner = Array.isArray(t.Triggers) ? t.Triggers : [];
+    return inner.length === 0 ? 'an empty or-trigger is not simulated yet' : firstProblem(...inner.map(triggerProblem));
+  }
+  return firstProblem(
+    targetProblem(t.Subject, true),
+    t.Target != null ? targetProblem(t.Target, CARD_PERFORMED.has(type)) : null,
+  );
+}
+
 /** Why the engine can't run an ability yet, or null when it can. */
 function abilityProblem(ability: Json, attributes: Readonly<Record<string, number>>): string | null {
-  const trigger = String((ability.Trigger as Json | undefined)?.$type);
-  if (trigger !== 'TTriggerOnCardFired') return `trigger ${trigger} is not simulated yet`;
+  const triggerIssue = triggerProblem(ability.Trigger);
+  if (triggerIssue) return triggerIssue;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
-  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type)) return `action ${type} is not simulated yet`;
+  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type) && type !== MODIFY) {
+    return `action ${type} is not simulated yet`;
+  }
+  if (type === MODIFY) {
+    if (!isReadAttribute(action.AttributeType)) {
+      return `changing attribute ${String(action.AttributeType)} is not simulated yet`;
+    }
+    if (!OPERATIONS.has(String(action.Operation)))
+      return `change operation ${String(action.Operation)} is not simulated yet`;
+    const duration = action.Duration as Json | null | undefined;
+    if (duration && !DURATIONS.has(String(duration.$type)))
+      return `duration ${String(duration.$type)} is not simulated yet`;
+    if (duration?.$type === 'TDeterminantDuration' && !LASTING_DURATIONS.has(String(duration.DurationType))) {
+      return `duration ${String(duration.DurationType)} is not simulated yet`;
+    }
+  }
   if (action.Cost != null) return 'action costs are not simulated yet';
   const own = action.Value ?? action.ReferenceValue;
   const defaultAttribute = AMOUNT_BY_ACTION[type];
   return firstProblem(
     prerequisitesProblem(ability.Prerequisites),
-    targetProblem(action.Target, CARD_ACTIONS.has(type)),
+    targetProblem(action.Target, CARD_ACTIONS.has(type) || type === MODIFY),
     own != null
       ? valueProblem(own)
       : defaultAttribute && attributes[defaultAttribute] === undefined
@@ -324,6 +410,7 @@ function cooldownOf(attributes: Readonly<Record<string, number>>): number {
 export function simulateFight(input: FightInput): FightResult {
   const { constants } = input;
   const maxMs = input.maxMs ?? 90000;
+  const combatType = input.combatType ?? 'PVE';
   const rng = random(input.seed);
   const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player');
   const players: Record<Side, Player> = {
@@ -336,18 +423,26 @@ export function simulateFight(input: FightInput): FightResult {
   const events: FightEvent[] = [];
   const cards: CardState[] = [];
   const cardAuras: Aura[] = [];
+  const listeners: Listener[] = [];
   const playerAuras: Aura[] = [];
 
   for (const side of ['player', 'enemy'] as const) {
     for (const card of [...input[side].cards].sort((a, b) => a.socket - b.socket)) {
       const fired: Ability[] = [];
+      const triggered: { ability: Ability; trigger: Json }[] = [];
       for (const id of card.abilityIds) {
         const ability = card.abilities[id] as Json | undefined;
         const reason = ability
           ? abilityProblem(ability, card.attributes)
           : `ability ${id} is listed for this tier but missing from the card`;
         if (reason) unsupported.push({ cardKey: card.key, ability: id, reason });
-        else if (ability) fired.push({ id, action: ability.Action as Json, prerequisites: ability.Prerequisites });
+        else if (ability) {
+          const rank = PRIORITY_RANK[String(ability.Priority)] ?? (PRIORITY_RANK.Medium as number);
+          const entry = { id, action: ability.Action as Json, prerequisites: ability.Prerequisites, rank };
+          const trigger = ability.Trigger as Json;
+          if (trigger.$type === 'TTriggerOnCardFired') fired.push(entry);
+          else triggered.push({ ability: entry, trigger });
+        }
       }
       const view: CardView = {
         key: card.key,
@@ -375,7 +470,10 @@ export function simulateFight(input: FightInput): FightResult {
         slowUntil: 0,
         freezeUntil: 0,
         fired,
+        modifiers: [],
       };
+      fired.sort((a, b) => a.rank - b.rank);
+      for (const { ability, trigger } of triggered) listeners.push({ state, ability, trigger });
       for (const id of card.auraIds ?? []) {
         const aura = card.auras?.[id] as Json | undefined;
         if (!aura) continue;
@@ -393,6 +491,8 @@ export function simulateFight(input: FightInput): FightResult {
       byCard[card.key] = { side, uses: 0, crits: 0, damage: 0, burn: 0, poison: 0, shield: 0, heal: 0, regen: 0 };
     }
   }
+  // Listeners for the same moment resolve by Priority, then in Board order; the sort is stable.
+  listeners.sort((a, b) => a.ability.rank - b.ability.rank);
   const stateOf = new Map(cards.map((state) => [state.view, state]));
   const views = cards.map((state) => state.view);
 
@@ -404,6 +504,22 @@ export function simulateFight(input: FightInput): FightResult {
   });
 
   let unsettledReported = false;
+
+  /** A card's attributes at its tier with the changes actions made to it: adds first, then multiplies. */
+  const withModifiers = (state: CardState): Record<string, number> => {
+    const next = { ...state.base };
+    for (const m of state.modifiers) {
+      if (m.operation !== 'Multiply') {
+        const start = next[m.attribute] ?? ATTRIBUTE_DEFAULTS[m.attribute] ?? 0;
+        next[m.attribute] = start + (m.operation === 'Subtract' ? -m.value : m.value);
+      }
+    }
+    for (const m of state.modifiers) {
+      if (m.operation === 'Multiply')
+        next[m.attribute] = (next[m.attribute] ?? ATTRIBUTE_DEFAULTS[m.attribute] ?? 0) * m.value;
+    }
+    return next;
+  };
 
   /** Recomputes every card's attributes from its tier's and the auras that hold now: adds, then multiplies. */
   const applyAuras = () => {
@@ -430,7 +546,7 @@ export function simulateFight(input: FightInput): FightResult {
       }
       let changed = false;
       for (const state of cards) {
-        const next = { ...state.base };
+        const next = withModifiers(state);
         for (const [attribute, value] of Object.entries(adds.get(state) ?? {})) {
           next[attribute] = (next[attribute] ?? ATTRIBUTE_DEFAULTS[attribute] ?? 0) + value;
         }
@@ -444,7 +560,7 @@ export function simulateFight(input: FightInput): FightResult {
       }
       if (!changed) return;
     }
-    if (!unsettledReported) {
+    if (!unsettledReported && cardAuras.length > 0) {
       unsettledReported = true;
       const first = cardAuras[0] as Aura;
       unsupported.push({
@@ -513,10 +629,25 @@ export function simulateFight(input: FightInput): FightResult {
     const scope = scopeOf(source);
     if (!prerequisitesHold(prerequisites, scope)) return;
     const type = String(action.$type);
-    const base = amountOf(source, action, scope);
+    // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
+    const raw = amountOf(source, action, scope);
+    const base = type === MODIFY ? raw : Math.max(0, raw);
     const amount = crit && CRITTABLE.has(type) ? (base * constants.critPercentMultiplier) / 100 : base;
     const stats = byCard[source.card.key] as CardStats;
     const cardKey = source.card.key;
+    if (type === MODIFY) {
+      const duration = action.Duration as Json | null | undefined;
+      const until =
+        duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
+      const attribute = String(action.AttributeType);
+      for (const view of pickCards(action.Target, scope, countOf(source, action, scope))) {
+        const target = stateOf.get(view) as CardState;
+        target.modifiers.push({ attribute, operation: String(action.Operation), value: amount, until });
+        events.push({ t, kind: 'modify', by: source.side, cardKey, target: target.card.key, amount });
+      }
+      applyAuras();
+      return;
+    }
     if (CARD_ACTIONS.has(type)) {
       const kind: EventKind =
         type === 'TActionCardHaste'
@@ -534,6 +665,7 @@ export function simulateFight(input: FightInput): FightResult {
         else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + amount);
         else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + amount);
         else target.charge += amount;
+        emit(PERFORMED_TRIGGER[type] as string, source, t, { card: target });
       }
       return;
     }
@@ -541,6 +673,7 @@ export function simulateFight(input: FightInput): FightResult {
       const target = players[side];
       const event = (kind: EventKind, value: number) =>
         events.push({ t, kind, by: source.side, cardKey, target: side, amount: value, crit });
+      const performed = PERFORMED_TRIGGER[type];
       if (type === 'TActionPlayerDamage') {
         hit(target, amount, true);
         event('damage', amount);
@@ -568,10 +701,72 @@ export function simulateFight(input: FightInput): FightResult {
         target.regen += amount;
         stats.regen += amount;
       }
+      if (performed) emit(performed, source, t, { side });
     }
   };
 
   const pending: { at: number; source: CardState; ability: Ability; crit: boolean }[] = [];
+  let triggersThisStep = 0;
+  let loopReported = false;
+
+  const matchesTrigger = (
+    trigger: Json,
+    type: string,
+    actor: CardState | null,
+    target: { card?: CardState; side?: Side } | undefined,
+    listener: CardState,
+  ): boolean => {
+    if (trigger.$type === 'TTriggerOr') {
+      const inner = Array.isArray(trigger.Triggers) ? (trigger.Triggers as Json[]) : [];
+      return inner.some((t) => matchesTrigger(t, type, actor, target, listener));
+    }
+    if (trigger.$type !== type) return false;
+    if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
+    const scope = scopeOf(listener);
+    if (actor) {
+      const subjects = trigger.Subject ? pickCards(trigger.Subject, scope, Number.POSITIVE_INFINITY) : [listener.view];
+      if (!subjects.includes(actor.view)) return false;
+    }
+    if (trigger.Target != null && target?.card) {
+      return pickCards(trigger.Target, scope, Number.POSITIVE_INFINITY).includes(target.card.view);
+    }
+    if (trigger.Target != null && target?.side)
+      return pickPlayers(trigger.Target, scope, 'Opponent').includes(target.side);
+    return true;
+  };
+
+  /** Schedules, for now, every triggered ability listening for this happening. */
+  function emit(type: string, actor: CardState | null, t: number, target?: { card?: CardState; side?: Side }): void {
+    for (const listener of listeners) {
+      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state)) continue;
+      triggersThisStep += 1;
+      if (triggersThisStep > TRIGGER_CAP_PER_STEP) {
+        if (!loopReported) {
+          loopReported = true;
+          unsupported.push({
+            cardKey: listener.state.card.key,
+            ability: 'triggers',
+            reason: `triggered abilities kept setting each other off at ${(t / 1000).toFixed(1)} s, so the engine stopped them there`,
+          });
+        }
+        return;
+      }
+      const crit = rng() * 100 < (listener.state.view.attributes.CritChance ?? 0);
+      if (crit) (byCard[listener.state.card.key] as CardStats).crits += 1;
+      pending.push({ at: t, source: listener.state, ability: listener.ability, crit });
+      if (crit) emit('TTriggerOnCardCritted', listener.state, t);
+    }
+  }
+
+  /** Applies every effect due by `t`, including the ones they trigger, in the order they were scheduled. */
+  const settle = (t: number) => {
+    pending.sort((a, b) => a.at - b.at);
+    while (pending.length > 0 && (pending[0] as (typeof pending)[number]).at <= t) {
+      const effect = pending.shift() as (typeof pending)[number];
+      apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t);
+      pending.sort((a, b) => a.at - b.at);
+    }
+  };
 
   const fire = (state: CardState, t: number) => {
     const stats = byCard[state.card.key] as CardStats;
@@ -585,18 +780,26 @@ export function simulateFight(input: FightInput): FightResult {
       for (const ability of state.fired)
         pending.push({ at: t + m * constants.effectDelayMs, source: state, ability, crit });
     }
+    emit('TTriggerOnItemUsed', state, t);
+    if (crit) emit('TTriggerOnCardCritted', state, t);
   };
 
   const storm = constants.sandstorm;
   let stormNext = storm.startsAtMs;
   let stormTicks = 0;
 
+  emit('TTriggerOnFightStarted', null, 0);
+  settle(0);
   snapshot(0);
   let winner: Side | null = null;
   let endMs = maxMs;
   for (let t = STEP_MS; t <= maxMs; t += STEP_MS) {
-    // 0. Auras follow the Board as it is at the start of the step.
-    if (cardAuras.length > 0) applyAuras();
+    // 0. Expired attribute changes go; auras follow the Board as it is at the start of the step.
+    triggersThisStep = 0;
+    for (const state of cards) {
+      if (state.modifiers.some((m) => m.until <= t)) state.modifiers = state.modifiers.filter((m) => m.until > t);
+    }
+    applyAuras();
     // 1. Cooldowns charge at the speed they had at the start of this step, then full ones fire. A Frozen Item
     //    waits, even when Charge filled it, and fires in the first step after its Freeze ends.
     for (const state of cards) {
@@ -611,12 +814,8 @@ export function simulateFight(input: FightInput): FightResult {
         fire(state, t);
       }
     }
-    // 2. Effects due by now, in the order they were scheduled.
-    pending.sort((a, b) => a.at - b.at);
-    while (pending.length > 0 && (pending[0] as (typeof pending)[number]).at <= t) {
-      const effect = pending.shift() as (typeof pending)[number];
-      apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t);
-    }
+    // 2. Effects due by now, and what they trigger, in the order they were scheduled.
+    settle(t);
     // 3. Burn twice a second (Shield absorbs it), Poison and Regen every second (Poison ignores Shield).
     for (const side of ['player', 'enemy'] as const) {
       const p = players[side];

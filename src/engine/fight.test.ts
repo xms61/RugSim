@@ -172,12 +172,16 @@ describe('simulateFight', () => {
 
   it('reports abilities it cannot run yet instead of ignoring them silently', () => {
     const odd = card('odd', 0, { CooldownMax: 1000 }, { '0': { $type: 'TActionCardTransform' } });
-    odd.abilities['1'] = { Id: '1', Trigger: { $type: 'TTriggerOnItemUsed' }, Action: { $type: 'TActionPlayerHeal' } };
+    odd.abilities['1'] = {
+      Id: '1',
+      Trigger: { $type: 'TTriggerOnPlayerEnraged' },
+      Action: { $type: 'TActionPlayerHeal' },
+    };
     odd.abilityIds.push('1');
     const result = simulateFight({ player: dummy(1000, [odd]), enemy: dummy(1000), constants, seed: 1, maxMs: 1000 });
     expect(result.unsupported).toEqual([
       { cardKey: 'odd', ability: '0', reason: 'action TActionCardTransform is not simulated yet' },
-      { cardKey: 'odd', ability: '1', reason: 'trigger TTriggerOnItemUsed is not simulated yet' },
+      { cardKey: 'odd', ability: '1', reason: 'trigger TTriggerOnPlayerEnraged is not simulated yet' },
     ]);
   });
 
