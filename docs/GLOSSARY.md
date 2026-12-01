@@ -40,3 +40,11 @@ A configurable **Enemy** built around one play style, such as Shield, Poison or 
 
 **Monster**:
 An **Enemy** taken from the game's own data, with its **Board**, **Skills** and health.
+
+### Screens
+
+**Workspace**:
+The main screen, where a user edits a **Build**, picks an **Enemy** and sees the **Fight**'s results update as they go.
+
+**Compare view**:
+The screen that sets saved **Builds** side by side against one **Enemy**, or one **Build** against every **Archetype**.
