@@ -18,3 +18,4 @@ If any is missing, skip the doc; an exec plan's decision log is enough for small
 | :-- | :-- | :-- |
 | [Core beliefs](core-beliefs.md) | draft | How the repo is run so that agents can do most of the work safely |
 | [Game data stays local](game-data-stays-local.md) | draft | The game's data is imported from the local install into a git-ignored file, never committed |
+| [Engine interprets game data](engine-interprets-game-data.md) | draft | The fight engine runs any item from the game's ability JSON instead of hand-written item code, and reports what it can't run |

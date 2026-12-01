@@ -18,8 +18,8 @@ Turn the template into this project's repository: the stack chosen and set up, `
 6. Replace the remaining placeholders, then delete `.github/README.md`, the template's introduction, which GitHub shows in place of the project's README, and the line in README.md that points to it.
 
 ## Progress
-- [ ] Owner grilled, decisions logged, first glossary terms written
-- [ ] License added; CODEOWNERS added if more than one person works here
+- [x] 2026-12-01 Owner grilled, decisions logged, first glossary terms written
+- [x] 2026-12-01 License added (the template's Apache 2.0, kept); no CODEOWNERS, as the owner works alone
 - [ ] Stack set up; `verify` runs lint, typecheck and tests
 - [ ] README.md, ARCHITECTURE.md, CODE_STYLE.md and TESTING.md filled in
 - [ ] Verification skill written and proven on one feature, skipped for a library, or deferred with a tech-debt row until the first user-facing feature
@@ -27,7 +27,14 @@ Turn the template into this project's repository: the stack chosen and set up, `
 
 ## Decision log
 - 2026-12-01: The project is RugSim, a fight simulator and theorycrafting web app for players of The Bazaar ([combat simulator plan](2026-12-01-combat-simulator.md)).
-- 2026-12-01: Stack is Vite, React and TypeScript, with Vitest, chosen by the owner. Setting it up is milestone 1 of the [combat simulator plan](2026-12-01-combat-simulator.md). Linter, formatter, license, team size and auto mode are not decided yet.
+- 2026-12-01: Stack is Vite, React and TypeScript, with Vitest, chosen by the owner. Setting it up is milestone 1 of the [combat simulator plan](2026-12-01-combat-simulator.md). Linter, formatter, license, team size and auto mode were settled in the grill below.
+- 2026-12-01: The license stays the template's Apache 2.0, so `LICENSE` is unchanged. It covers RugSim's code; The Bazaar's data stays the publisher's and is never in the repo.
+- 2026-12-01: Biome is the linter and formatter, chosen by the owner because one dependency does both. Rejected: ESLint with typescript-eslint and Prettier, whose type-aware rules are stricter but which takes several dependencies.
+- 2026-12-01: The owner works alone, with Claude Code as the only agent. No CODEOWNERS and no managed settings; add both if someone joins.
+- 2026-12-01: Auto mode stays allowed; `.claude/settings.json` keeps its permissions as they are.
+- 2026-12-01: The first domain terms are in [GLOSSARY.md](../../GLOSSARY.md). The game's data calls the fighting sockets the "Hand"; RugSim calls them the **Board**.
+- 2026-12-01: CI keeps the `verify-other-os` job on both Windows and macOS: the repository is public, so those minutes are free, and the owner may work on either.
+- 2026-12-01: The owner confirmed the grill's summary; the next step is milestone 1 (stack) of the [combat simulator plan](2026-12-01-combat-simulator.md), which is this plan's step 3.
 
 ## Surprises
 - (none yet)
