@@ -42,7 +42,9 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | Heal and Regen don't crit (the owner's list leaves them out) | assumed |
 | Each use of an Item rolls for a crit once, against its `CritChance` | assumed |
 | A Flying Item takes Freeze and Slow for half as long | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/), [GamerBlurb](https://gamerblurb.com/articles/the-bazaar-flying-mechanic-guide-full-item-list-effects)) |
-| Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`) | data |
+| Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`); no shop Item starts the Fight Flying | data |
+| A flight lasts until something stops it, or for its `DurationInMs`; starting a Flying Item again keeps the longer flight, and toggling stops a Flying Item and starts a grounded one | assumed |
+| "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
 | Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes, on every Monster) |
 | Being Enraged has no effect of its own; abilities react to it (`TTriggerOnPlayerEnraged`, conditions on `Enraged`) | researched, data |
 | Regen heals its value every 1 s | assumed |

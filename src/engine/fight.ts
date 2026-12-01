@@ -128,6 +128,8 @@ export type EventKind =
   | 'freeze'
   | 'charge'
   | 'modify'
+  | 'flyingStart'
+  | 'flyingStop'
   | 'burnTick'
   | 'poisonTick'
   | 'regenTick'
@@ -176,6 +178,7 @@ const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerHeal', 'TActionPlaye
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
+const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const TRIGGER_CAP_PER_STEP = 200;
 /** The trigger that fires when a card performs each action. */
 const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
@@ -196,6 +199,8 @@ const TRIGGERS = new Set([
   'TTriggerOnItemUsed',
   'TTriggerOnCardCritted',
   'TTriggerOnFightStarted',
+  'TTriggerOnCardStartedFlying',
+  'TTriggerOnCardStoppedFlying',
   'TTriggerOr',
   ...Object.values(PERFORMED_TRIGGER),
 ]);
@@ -248,6 +253,8 @@ interface CardState {
   hasteUntil: number;
   slowUntil: number;
   freezeUntil: number;
+  /** Flying until this time (Infinity: until something stops it); 0 when grounded. */
+  flyingUntil: number;
   fired: Ability[];
   modifiers: Modifier[];
 }
@@ -314,8 +321,16 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   if (triggerIssue) return triggerIssue;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
-  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type) && type !== MODIFY) {
+  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type) && type !== MODIFY && !FLYING_ACTIONS.has(type)) {
     return `action ${type} is not simulated yet`;
+  }
+  if (type === MODIFY || type === 'TActionCardFlyingStart') {
+    const duration = action.Duration as Json | null | undefined;
+    if (duration && !DURATIONS.has(String(duration.$type)))
+      return `duration ${String(duration.$type)} is not simulated yet`;
+    if (duration?.$type === 'TDeterminantDuration' && !LASTING_DURATIONS.has(String(duration.DurationType))) {
+      return `duration ${String(duration.DurationType)} is not simulated yet`;
+    }
   }
   if (type === MODIFY) {
     if (!isReadAttribute(action.AttributeType)) {
@@ -335,7 +350,7 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   const defaultAttribute = AMOUNT_BY_ACTION[type];
   return firstProblem(
     prerequisitesProblem(ability.Prerequisites),
-    targetProblem(action.Target, CARD_ACTIONS.has(type) || type === MODIFY),
+    targetProblem(action.Target, CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type)),
     own != null
       ? valueProblem(own)
       : defaultAttribute && attributes[defaultAttribute] === undefined
@@ -469,6 +484,7 @@ export function simulateFight(input: FightInput): FightResult {
         hasteUntil: 0,
         slowUntil: 0,
         freezeUntil: 0,
+        flyingUntil: 0,
         fired,
         modifiers: [],
       };
@@ -504,6 +520,8 @@ export function simulateFight(input: FightInput): FightResult {
   });
 
   let unsettledReported = false;
+  /** The Fight's clock, for state that attributes show, such as Flying. */
+  let now = 0;
 
   /** A card's attributes at its tier with the changes actions made to it: adds first, then multiplies. */
   const withModifiers = (state: CardState): Record<string, number> => {
@@ -518,6 +536,7 @@ export function simulateFight(input: FightInput): FightResult {
       if (m.operation === 'Multiply')
         next[m.attribute] = (next[m.attribute] ?? ATTRIBUTE_DEFAULTS[m.attribute] ?? 0) * m.value;
     }
+    if (state.flyingUntil > now) next.Flying = 1;
     return next;
   };
 
@@ -635,6 +654,23 @@ export function simulateFight(input: FightInput): FightResult {
     const amount = crit && CRITTABLE.has(type) ? (base * constants.critPercentMultiplier) / 100 : base;
     const stats = byCard[source.card.key] as CardStats;
     const cardKey = source.card.key;
+    if (FLYING_ACTIONS.has(type)) {
+      const duration = action.Duration as Json | null | undefined;
+      const until =
+        duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
+      for (const view of pickCards(action.Target, scope, countOf(source, action, scope))) {
+        const target = stateOf.get(view) as CardState;
+        const airborne = target.flyingUntil > t;
+        const takeOff = type === 'TActionCardFlyingStart' || (type === 'TActionCardFlyingToggle' && !airborne);
+        if (takeOff) {
+          target.flyingUntil = Math.max(target.flyingUntil, until);
+          if (!airborne) startedFlying(target, source, t);
+        } else if (airborne) {
+          stoppedFlying(target, source.side, t);
+        }
+      }
+      return;
+    }
     if (type === MODIFY) {
       const duration = action.Duration as Json | null | undefined;
       const until =
@@ -661,9 +697,12 @@ export function simulateFight(input: FightInput): FightResult {
       for (const view of picked) {
         const target = stateOf.get(view) as CardState;
         events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount });
+        // A Flying Item takes Freeze and Slow for half as long (researched).
+        const lasting =
+          target.flyingUntil > t && (type === 'TActionCardFreeze' || type === 'TActionCardSlow') ? amount / 2 : amount;
         if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t + amount);
-        else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + amount);
-        else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + amount);
+        else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + lasting);
+        else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + lasting);
         else target.charge += amount;
         emit(PERFORMED_TRIGGER[type] as string, source, t, { card: target });
       }
@@ -758,6 +797,26 @@ export function simulateFight(input: FightInput): FightResult {
     }
   }
 
+  function startedFlying(target: CardState, source: CardState, t: number): void {
+    events.push({
+      t,
+      kind: 'flyingStart',
+      by: source.side,
+      cardKey: source.card.key,
+      target: target.card.key,
+      amount: 1,
+    });
+    applyAuras();
+    emit('TTriggerOnCardStartedFlying', target, t);
+  }
+
+  function stoppedFlying(target: CardState, by: Side, t: number): void {
+    target.flyingUntil = 0;
+    events.push({ t, kind: 'flyingStop', by, target: target.card.key, amount: 1 });
+    applyAuras();
+    emit('TTriggerOnCardStoppedFlying', target, t);
+  }
+
   /** Applies every effect due by `t`, including the ones they trigger, in the order they were scheduled. */
   const settle = (t: number) => {
     pending.sort((a, b) => a.at - b.at);
@@ -794,8 +853,12 @@ export function simulateFight(input: FightInput): FightResult {
   let winner: Side | null = null;
   let endMs = maxMs;
   for (let t = STEP_MS; t <= maxMs; t += STEP_MS) {
-    // 0. Expired attribute changes go; auras follow the Board as it is at the start of the step.
+    // 0. Expired attribute changes and timed flights end; auras follow the Board as it is at the start of the step.
     triggersThisStep = 0;
+    now = t;
+    for (const state of cards) {
+      if (state.flyingUntil > 0 && state.flyingUntil <= t) stoppedFlying(state, state.side, t);
+    }
     for (const state of cards) {
       if (state.modifiers.some((m) => m.until <= t)) state.modifiers = state.modifiers.filter((m) => m.until > t);
     }

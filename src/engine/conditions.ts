@@ -75,6 +75,8 @@ const READ_ATTRIBUTES = new Set([
   'ChargeTargets',
   'BuyPrice',
   'SellPrice',
+  // 1 while the Item is Flying; the engine sets it from the flight state.
+  'Flying',
 ]);
 
 export function isReadAttribute(name: unknown): boolean {
