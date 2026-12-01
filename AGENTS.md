@@ -30,11 +30,11 @@ This file is the map, not the manual: it says which doc to read for which task. 
 | Tracked-files check | `npm run check:files` (`-- --staged` for staged files only) |
 | Skill frontmatter check | `npm run check:skills` |
 | Tests of the repo scripts | `npm run test:scripts` |
-| Install | TODO(template) |
-| Run locally | TODO(template) |
-| Lint and format | TODO(template), then add it to `verify` |
-| Typecheck | TODO(template), then add it to `verify` |
-| Tests, all and one file | TODO(template), then add them to `verify` |
+| Install | `npm ci` (Node 24, from `.nvmrc`) |
+| Run locally | `npm run dev` (Vite, http://localhost:5173); `npm run build` for a production build |
+| Lint and format | `npm run lint` checks; `npm run format` fixes (Biome) |
+| Typecheck | `npm run typecheck` |
+| Tests, all and one file | `npm test`; `npx vitest run src/engine/time.test.ts` |
 
 ## How to work
 1. Read the docs your task needs. For work that spans sessions or areas, create or resume an exec plan first ([PLANS.md](docs/PLANS.md)).

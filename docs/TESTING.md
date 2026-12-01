@@ -15,7 +15,10 @@ last-verified: 2026-12-01
 - A behavior that a unit test can't reach (a UI flow, a deploy) gets an end-to-end check the agent can run itself, such as a browser test or a run of the [verification skill](#verification-skill).
 
 ## Stack
-TODO(template): the test runner, where tests live, how to run one file, and coverage thresholds if any. Add the commands to the AGENTS.md commands table and to the `verify` script.
+- Vitest 5 runs the app's tests: `npm test` for all, `npx vitest run <file>` for one. They sit next to the code they test as `*.test.ts` or `*.test.tsx` under `src/` (`vite.config.ts` sets the pattern), in the Node environment; a test that needs a DOM will add jsdom when the first one appears.
+- Engine tests use small hand-written fixtures shaped like the game's data, never the real `GameData.db` ([game data stays local](design-docs/game-data-stays-local.md)).
+- No coverage threshold yet.
+- `npm run verify` runs them after the repo-script tests, lint and typecheck.
 
 ## Proving behavior
 When a change alters what a user sees or does, prove it on the running app, not on a proxy such as a passing build or the agent's own report.

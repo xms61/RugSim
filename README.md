@@ -5,10 +5,12 @@ TODO(template): What this project does and who it is for, in two sentences.
 New from the template? Follow [.github/README.md](.github/README.md), the template's own introduction, then delete it.
 
 ## Develop
-The repo tooling needs Node 22 or later (`.nvmrc` pins 24).
+Needs Node 24 (`.nvmrc`).
 
 ```bash
+npm ci            # install the exact dependencies from the lockfile
 npm run setup     # once per clone: enables the git hooks
+npm run dev       # the app at http://localhost:5173
 npm run verify    # every check a change must pass
 ```
 

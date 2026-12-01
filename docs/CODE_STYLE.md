@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-14
+last-verified: 2026-12-01
 ---
 
 # Code style
@@ -27,7 +27,11 @@ When a rule can be checked, write the check instead of the sentence. The [retro 
 - Which tool: for JavaScript and TypeScript, oxlint with custom rules as JS plugins (ESLint-compatible, but in alpha as of 2026, with no custom type-aware rules and weaker Windows support), or ESLint when a custom rule needs type information. For several languages, or patterns in YAML, Dockerfiles and workflows, Semgrep CE or Opengrep with the rules kept in the repo. For the repo's own structure, a Node script in `scripts/` with tests, like the doc checks. Record the choice under Stack.
 
 ## Stack
-TODO(template): language version, formatter, linter and their config files, and naming conventions that differ from the ecosystem's defaults. Write here only what the tools can't enforce.
+- TypeScript 7 in strict mode, plus `noUncheckedIndexedAccess` and `verbatimModuleSyntax` (`tsconfig.json` for `src/`, `tsconfig.node.json` for `vite.config.ts`). React 19, built and served by Vite 8.
+- Biome 2 lints and formats (`biome.json`): two spaces, single quotes, 120 columns, its recommended rules. It covers `src/` and the root config files only; the template's own `scripts/` keep their existing style and are checked by their tests.
+- Dependencies are pinned to exact versions (`npm install --save-exact`); the lockfile does the rest, and Dependabot proposes updates.
+- Times stay in milliseconds, as the game stores them, until they are shown; `formatSeconds` in `src/engine/time.ts` turns them into `2.0 s`.
+- Domain names in code follow [GLOSSARY.md](GLOSSARY.md): `board`, `build`, `fight`, `enemy`, never `hand` outside the importer.
 
 ## Commits and pull requests
 - Commit subjects follow `type(scope): summary`, with types feat, fix, docs, refactor, test, chore and ci.

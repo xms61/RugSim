@@ -1,17 +1,38 @@
 {
-  "name": "my-project",
+  "name": "rugsim",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",
-    "verify": "npm run check:files && npm run check:docs && npm run check:skills && npm run test:scripts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "test": "vitest run",
+    "verify": "npm run check:files && npm run check:docs && npm run check:skills && npm run test:scripts && npm run lint && npm run typecheck && npm run test",
     "check:docs": "node scripts/check-docs.mjs",
     "check:files": "node scripts/check-tracked-files.mjs",
     "check:skills": "node scripts/check-skills.mjs",
     "test:scripts": "node --test --test-reporter=dot \"scripts/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
   }
 }

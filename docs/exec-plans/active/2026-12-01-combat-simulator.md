@@ -35,7 +35,7 @@ Milestone 6 can run beside 1 to 5. Milestones 3 and 4 can run beside 7 once 2 an
 
 ## Progress
 - [x] 2026-12-01 Game data located and surveyed; findings in GAME_DATA.md
-- [ ] Stack set up
+- [x] 2026-12-01 Stack set up: Vite, React, TypeScript, Vitest and Biome, all in `verify`
 - [ ] Import script
 - [ ] Engine core
 - [ ] Engine breadth, with coverage report
@@ -69,6 +69,8 @@ Milestone 6 can run beside 1 to 5. Milestones 3 and 4 can run beside 7 once 2 an
 - 2026-12-01: The design canvas now also holds the Compare view (two Builds side by side, their damage curves on one 90 s chart, and a Build-by-Archetype table of time to kill and health lost) and three Workspace states: the Enemy panel with a Monster (Wild Boar, from the game's data), the Item inspector (Katana, with its real tier values), and the Board with a PARTIAL Item explained (Pufferfish's Haste-triggered Charge). Their numbers come from an example simulation with assumed rules, not the engine.
 - 2026-12-01: Design tweaks are made with the impeccable skill on the real React UI once it exists (milestones 7 to 9), not on the canvas designs, chosen by the owner. The canvas designs stay the reference for layout and states.
 - 2026-12-01: The owner approved the designs, which closes milestone 6. Layouts B and C stay on the canvas as rejected options; their numbers are out of date.
+- 2026-12-01: Milestone 1 installed, at exact versions approved by the owner: react and react-dom 19.3.1; vite 8.3.8, @vitejs/plugin-react 6.3.0, typescript 7.0.2, vitest 5.1.1, @biomejs/biome 2.6.9, @types/react and @types/react-dom 19.3.0, @types/node 24.19.2. Each is the newest release older than `.npmrc`'s seven-day window. `engines.node` is now `>=24`, matching `.nvmrc` and the `node:sqlite` the importer needs.
+- 2026-12-01: Biome covers `src/` and the root config files only, so the template's `scripts/` are not reformatted in this change; they keep their own style and tests.
 - 2026-12-01: Domain terms (**Board**, **Build**, **Fight**, **Enemy**, ...) are in [GLOSSARY.md](../../GLOSSARY.md); code and UI use them, and only the importer speaks of the game's "Hand".
 
 ## Surprises

@@ -20,7 +20,7 @@ Turn the template into this project's repository: the stack chosen and set up, `
 ## Progress
 - [x] 2026-12-01 Owner grilled, decisions logged, first glossary terms written
 - [x] 2026-12-01 License added (the template's Apache 2.0, kept); no CODEOWNERS, as the owner works alone
-- [ ] Stack set up; `verify` runs lint, typecheck and tests
+- [x] 2026-12-01 Stack set up; `verify` runs lint, typecheck and tests (combat simulator plan, milestone 1)
 - [ ] README.md, ARCHITECTURE.md, CODE_STYLE.md and TESTING.md filled in
 - [ ] Verification skill written and proven on one feature, skipped for a library, or deferred with a tech-debt row until the first user-facing feature
 - [ ] No template placeholders left; `.github/README.md` deleted
