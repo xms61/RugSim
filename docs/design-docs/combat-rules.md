@@ -19,6 +19,12 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | Slow makes an Item's cooldown charge half as fast while it lasts | owner |
 | Freeze stops an Item's cooldown while it lasts | owner |
 | Haste and Slow on one Item at once multiply, so they cancel out | assumed |
+| A new Haste, Slow or Freeze on an Item that already has one lasts until whichever ends later; they don't add up | assumed |
+| Charge on a Frozen Item still advances its cooldown, and the Item fires once the Freeze ends | assumed |
+| A multicast use repeats its effects `CombatSimEffectDelay` (250 ms) apart, and one crit roll covers every repeat | data (the delay), assumed (how it is used) |
+| Burn ticks on the Fight's clock (every 0.5 s from the start), not from when it was applied; Poison and Regen tick on whole seconds | assumed |
+| Within one moment, cooldowns fire first, then their effects, then Burn, Poison and Regen ticks, then the sandstorm; a player is checked for 0 Health only after all of them, so Regen can save a player Poison took to 0 that same moment | assumed |
+| Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
 | A crit multiplies an Item's weapon Damage, Burn, Poison and Shield by `CritPercentMultiplier` (200%, so double) | owner (what crits), data (200%) |
 | Heal and Regen don't crit (the owner's list leaves them out) | assumed |
 | Each use of an Item rolls for a crit once, against its `CritChance` | assumed |

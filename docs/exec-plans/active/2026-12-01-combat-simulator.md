@@ -37,7 +37,7 @@ Milestone 6 can run beside 1 to 5. Milestones 3 and 4 can run beside 7 once 2 an
 - [x] 2026-12-01 Game data located and surveyed; findings in GAME_DATA.md
 - [x] 2026-12-01 Stack set up: Vite, React, TypeScript, Vitest and Biome, all in `verify`
 - [x] 2026-12-01 Import script: `npm run import-data` writes `data/game-data.json`
-- [ ] Engine core
+- [x] 2026-12-01 Engine core: `simulateFight` in `src/engine/fight.ts` with an event timeline and snapshots, 17 tests; runs 132 of 1,175 shop Items fully (11%), the rest reported per ability
 - [ ] Engine breadth, with coverage report
 - [ ] Enemy archetypes and monsters
 - [x] 2026-12-01 Designs approved: design system and canvas (Layout A, Compare view, Workspace states)
@@ -76,6 +76,7 @@ Milestone 6 can run beside 1 to 5. Milestones 3 and 4 can run beside 7 once 2 an
 - 2026-12-01: Builder UI decisions made while building it: the app fetches the imported data from `/game-data.json`, which a Vite plugin serves from `data/` in dev and preview, so it never enters the build output. The Item browser shows only Items whose `SpawningEligibility` is `Always` (1,175, the ones sold in shops), adds the 182 `GuidOnly` Items (from Monsters, quests or other Items) on a checkbox, and never shows the 96 `Never` cards, which are the game's test and debug cards. Board logic (`src/engine/board.ts`) is pure and tested; every drag has a keyboard path (arrow keys move the selected tile, Delete removes it). Enemy and Results stay placeholders until the engine and the Archetype definitions exist.
 - 2026-12-01: The app loads its three typefaces (Bricolage Grotesque, IBM Plex Sans and Mono) from Google Fonts at run time, as the design system does; that is a request to Google on each load of an app that otherwise runs locally. Without a network the system fallbacks in `styles.css` take over. Self-hosting the fonts would avoid the request; ask the owner before adding font packages.
 - 2026-12-01: The imported data file is version 2 (cards gained `spawning`); the app refuses an older file and tells the user to run `npm run import-data` again.
+- 2026-12-01: Engine core decisions: 50 ms steps; each card's cooldown charges at the speed it had at the start of a step (Haste ×2, Slow ×0.5, Freeze ×0); a use rolls one crit (seeded mulberry32) and repeats for multicast every `CombatSimEffectDelay`; Burn and Poison stacks remember which card put in how much, so their ticks are credited to cards; a new Haste, Slow or Freeze extends the current one to whichever ends later (assumed); the sandstorm's ticks are applied at the end of the step they fall in. The engine runs only `TTriggerOnCardFired` abilities with player actions (Damage, Burn, Poison, Shield, Heal, Regen) and card actions (Haste, Slow, Freeze, Charge) on self, random, section and positional targets without conditions; every other trigger, action, condition, prerequisite, cost and every aura is reported per card. On the real data that runs 132 of 1,175 shop Items fully; auras (635), `TTriggerOnItemUsed` (284), target conditions (215) and `TActionCardModifyAttribute` (173) are the largest gaps, which milestone 4 takes on.
 - 2026-12-01: Domain terms (**Board**, **Build**, **Fight**, **Enemy**, ...) are in [GLOSSARY.md](../../GLOSSARY.md); code and UI use them, and only the importer speaks of the game's "Hand".
 
 ## Surprises

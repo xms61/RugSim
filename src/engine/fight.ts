@@ -1,0 +1,548 @@
+// The fight engine core: runs two Boards against each other from the game's own ability JSON, by the rules in
+// docs/design-docs/combat-rules.md. Pure: no UI, no data loading, no clock; the same input and seed give the
+// same Fight. Anything it can't run yet is reported per card, never silently skipped.
+import { AMOUNT_BY_ACTION, actionAmount, actionTargetCount } from './values.ts';
+
+export interface FightCard {
+  /** Unique within the Fight, such as a Build item's key. */
+  key: string;
+  name: string;
+  socket: number;
+  width: number;
+  /** The card's attributes at its tier. */
+  attributes: Record<string, number>;
+  /** The card's ability JSON, by id. */
+  abilities: Record<string, unknown>;
+  /** The abilities active at its tier. */
+  abilityIds: string[];
+  /** The card's aura JSON and the auras active at its tier; reported, not yet simulated. */
+  auras?: Record<string, unknown>;
+  auraIds?: string[];
+}
+
+export interface Fighter {
+  health: number;
+  cards: FightCard[];
+}
+
+export interface FightConstants {
+  critPercentMultiplier: number;
+  effectDelayMs: number;
+  burnDecrementPercent: number;
+  sandstorm: {
+    startsAtMs: number;
+    baseTickMs: number;
+    tickDecrementMs: number;
+    tickFloorMs: number;
+    baseDamage: number;
+    damageIncrement: number;
+  };
+}
+
+export interface FightInput {
+  player: Fighter;
+  enemy: Fighter;
+  constants: FightConstants;
+  seed: number;
+  /** Where the timeline ends when no one goes down; 90 s by the owner's choice. */
+  maxMs?: number;
+}
+
+export type Side = 'player' | 'enemy';
+
+export interface SideState {
+  health: number;
+  shield: number;
+  burn: number;
+  poison: number;
+  regen: number;
+}
+
+/** Damage one side has dealt to the other so far, by source. The sandstorm counts for whoever it hits. */
+export interface Dealt {
+  damage: number;
+  burn: number;
+  poison: number;
+  storm: number;
+}
+
+export interface Snapshot {
+  t: number;
+  player: SideState;
+  enemy: SideState;
+  dealt: Record<Side, Dealt>;
+}
+
+export interface CardStats {
+  side: Side;
+  uses: number;
+  crits: number;
+  damage: number;
+  burn: number;
+  poison: number;
+  shield: number;
+  heal: number;
+  regen: number;
+}
+
+export interface Unsupported {
+  cardKey: string;
+  ability: string;
+  reason: string;
+}
+
+export type EventKind =
+  | 'use'
+  | 'damage'
+  | 'burn'
+  | 'poison'
+  | 'shield'
+  | 'heal'
+  | 'regen'
+  | 'haste'
+  | 'slow'
+  | 'freeze'
+  | 'charge'
+  | 'burnTick'
+  | 'poisonTick'
+  | 'regenTick'
+  | 'storm';
+
+/**
+ * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
+ * or the key of the card it happened to. A `use` event's amount is how many times the use repeats (multicast).
+ */
+export interface FightEvent {
+  t: number;
+  kind: EventKind;
+  by: Side | 'storm';
+  cardKey?: string;
+  target: string;
+  amount: number;
+  crit?: boolean;
+}
+
+export interface FightResult {
+  winner: Side | null;
+  endMs: number;
+  final: Record<Side, SideState>;
+  /** Damage each side dealt to the other over the whole Fight. */
+  dealtTotal: Record<Side, Dealt>;
+  events: FightEvent[];
+  snapshots: Snapshot[];
+  byCard: Record<string, CardStats>;
+  unsupported: Unsupported[];
+}
+
+const STEP_MS = 50;
+const SNAPSHOT_MS = 250;
+const BURN_TICK_MS = 500;
+const SECOND_MS = 1000;
+const CRITTABLE = new Set([
+  'TActionPlayerDamage',
+  'TActionPlayerBurnApply',
+  'TActionPlayerPoisonApply',
+  'TActionPlayerShieldApply',
+]);
+const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerHeal', 'TActionPlayerRegenApply']);
+const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
+const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
+const CARD_TARGETS = new Set(['TTargetCardSelf', 'TTargetCardRandom', 'TTargetCardSection', 'TTargetCardPositional']);
+const PLAYER_TARGETS = new Set(['TTargetPlayerRelative', 'TTargetPlayerAbsolute', 'TTargetPlayer']);
+const POSITIONAL_MODES = new Set(['Neighbor', 'LeftCard', 'RightCard', 'AllLeftCards', 'AllRightCards']);
+
+type Json = Record<string, unknown>;
+
+interface Ability {
+  id: string;
+  action: Json;
+}
+
+interface CardState {
+  card: FightCard;
+  side: Side;
+  charge: number;
+  hasteUntil: number;
+  slowUntil: number;
+  freezeUntil: number;
+  fired: Ability[];
+}
+
+/** A stack of Burn or Poison, remembering how much each card put in so its ticks can be credited. */
+interface Stack {
+  total: number;
+  shares: Map<string, number>;
+}
+
+interface Player {
+  health: number;
+  maxHealth: number;
+  shield: number;
+  regen: number;
+  burn: Stack;
+  poison: Stack;
+}
+
+/** mulberry32: small, fast and seedable, so a Fight replays exactly. */
+function random(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Why the engine can't run an ability yet, or null when it can. */
+function unsupportedReason(ability: Json, attributes: Readonly<Record<string, number>>): string | null {
+  const trigger = String((ability.Trigger as Json | undefined)?.$type);
+  if (trigger !== 'TTriggerOnCardFired') return `trigger ${trigger} is not simulated yet`;
+  if (ability.Prerequisites != null) return 'prerequisites are not simulated yet';
+  const action = (ability.Action ?? {}) as Json;
+  const type = String(action.$type);
+  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type)) return `action ${type} is not simulated yet`;
+  if (action.Cost != null) return 'action costs are not simulated yet';
+  const target = action.Target as Json | null | undefined;
+  if (target?.Conditions != null) return 'target conditions are not simulated yet';
+  if (target) {
+    const kind = String(target.$type);
+    const allowed = CARD_ACTIONS.has(type) ? CARD_TARGETS : PLAYER_TARGETS;
+    if (!allowed.has(kind)) return `target ${kind} is not simulated yet`;
+    if (kind === 'TTargetCardPositional' && !POSITIONAL_MODES.has(String(target.TargetMode))) {
+      return `positional target ${String(target.TargetMode)} is not simulated yet`;
+    }
+  }
+  if (actionAmount(action, attributes) === null && AMOUNT_BY_ACTION[type]) {
+    return action.Value != null || action.ReferenceValue != null
+      ? 'its amount depends on other cards, which is not simulated yet'
+      : `its amount (${AMOUNT_BY_ACTION[type]}) is not set at this tier`;
+  }
+  if (target?.$type === 'TTargetCardRandom' && actionTargetCount(action, attributes) === null) {
+    return 'its target count depends on other cards, which is not simulated yet';
+  }
+  return null;
+}
+
+function emptyStack(): Stack {
+  return { total: 0, shares: new Map() };
+}
+
+function addToStack(stack: Stack, amount: number, source: string): void {
+  stack.total += amount;
+  stack.shares.set(source, (stack.shares.get(source) ?? 0) + amount);
+}
+
+/** Credits a tick of `amount` to the cards in the stack, in proportion to what each put in. */
+function credit(stack: Stack, amount: number, add: (source: string, share: number) => void): void {
+  const sum = [...stack.shares.values()].reduce((a, b) => a + b, 0);
+  if (sum <= 0) return;
+  for (const [source, share] of stack.shares) add(source, (amount * share) / sum);
+}
+
+function scaleStack(stack: Stack, newTotal: number): void {
+  const ratio = stack.total > 0 ? newTotal / stack.total : 0;
+  for (const [source, share] of stack.shares) stack.shares.set(source, share * ratio);
+  stack.total = newTotal;
+}
+
+export function simulateFight(input: FightInput): FightResult {
+  const { constants } = input;
+  const maxMs = input.maxMs ?? 90000;
+  const rng = random(input.seed);
+  const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player');
+  const players: Record<Side, Player> = {
+    player: newPlayer(input.player.health),
+    enemy: newPlayer(input.enemy.health),
+  };
+  const dealt: Record<Side, Dealt> = { player: emptyDealt(), enemy: emptyDealt() };
+  const byCard: Record<string, CardStats> = {};
+  const unsupported: Unsupported[] = [];
+  const events: FightEvent[] = [];
+  const cards: CardState[] = [];
+
+  for (const side of ['player', 'enemy'] as const) {
+    for (const card of [...input[side].cards].sort((a, b) => a.socket - b.socket)) {
+      const fired: Ability[] = [];
+      for (const id of card.abilityIds) {
+        const ability = card.abilities[id] as Json | undefined;
+        if (!ability) {
+          const reason = `ability ${id} is listed for this tier but missing from the card`;
+          unsupported.push({ cardKey: card.key, ability: id, reason });
+          continue;
+        }
+        const reason = unsupportedReason(ability, card.attributes);
+        if (reason) unsupported.push({ cardKey: card.key, ability: id, reason });
+        else fired.push({ id, action: ability.Action as Json });
+      }
+      for (const id of card.auraIds ?? []) {
+        if (card.auras?.[id])
+          unsupported.push({ cardKey: card.key, ability: `aura ${id}`, reason: 'auras are not simulated yet' });
+      }
+      cards.push({ card, side, charge: 0, hasteUntil: 0, slowUntil: 0, freezeUntil: 0, fired });
+      byCard[card.key] = { side, uses: 0, crits: 0, damage: 0, burn: 0, poison: 0, shield: 0, heal: 0, regen: 0 };
+    }
+  }
+
+  const snapshots: Snapshot[] = [];
+  const snapshot = (t: number) => {
+    snapshots.push({
+      t,
+      player: view(players.player),
+      enemy: view(players.enemy),
+      dealt: { player: { ...dealt.player }, enemy: { ...dealt.enemy } },
+    });
+  };
+
+  /** Damage that Shield can absorb; returns nothing, as Health may go below 0 until the end of the tick. */
+  const hit = (target: Player, amount: number, blockable: boolean) => {
+    let rest = amount;
+    if (blockable) {
+      const absorbed = Math.min(target.shield, rest);
+      target.shield -= absorbed;
+      rest -= absorbed;
+    }
+    target.health -= rest;
+  };
+
+  const sideCards = (side: Side) => cards.filter((c) => c.side === side);
+
+  const cardTargets = (source: CardState, action: Json): CardState[] => {
+    const target = (action.Target ?? { $type: 'TTargetCardSelf' }) as Json;
+    const kind = String(target.$type);
+    if (kind === 'TTargetCardSelf') return [source];
+    if (kind === 'TTargetCardPositional') {
+      const mine = sideCards(source.side);
+      const start = source.card.socket;
+      const end = start + source.card.width;
+      const left = mine.filter((c) => c.card.socket + c.card.width === start);
+      const right = mine.filter((c) => c.card.socket === end);
+      const mode = String(target.TargetMode);
+      const picked =
+        mode === 'LeftCard'
+          ? left
+          : mode === 'RightCard'
+            ? right
+            : mode === 'Neighbor'
+              ? [...left, ...right]
+              : mode === 'AllLeftCards'
+                ? mine.filter((c) => c.card.socket < start)
+                : mine.filter((c) => c.card.socket >= end);
+      return target.IncludeOrigin === true ? [source, ...picked] : picked;
+    }
+    const section = String(target.TargetSection ?? 'OpponentHand');
+    let pool =
+      section === 'SelfHand' || section === 'SelfBoard'
+        ? sideCards(source.side)
+        : section === 'OpponentHand' || section === 'OpponentBoard'
+          ? sideCards(other(source.side))
+          : cards;
+    if (target.ExcludeSelf === true) pool = pool.filter((c) => c !== source);
+    if (kind === 'TTargetCardSection') return pool;
+    const count = Math.max(0, Math.floor(actionTargetCount(action, source.card.attributes) ?? 1));
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j] as CardState, shuffled[i] as CardState];
+    }
+    return shuffled.slice(0, count);
+  };
+
+  const playerTarget = (source: CardState, action: Json): Side[] => {
+    const type = String(action.$type);
+    const target = action.Target as Json | null | undefined;
+    const mode = target ? String(target.TargetMode) : OFFENSIVE.has(type) ? 'Opponent' : 'Self';
+    if (target?.$type === 'TTargetPlayerAbsolute') return [source.side];
+    if (mode === 'Both') return [source.side, other(source.side)];
+    return [mode === 'Opponent' ? other(source.side) : source.side];
+  };
+
+  const apply = (source: CardState, action: Json, crit: boolean, t: number) => {
+    const type = String(action.$type);
+    const base = actionAmount(action, source.card.attributes) ?? 0;
+    const amount = crit && CRITTABLE.has(type) ? (base * constants.critPercentMultiplier) / 100 : base;
+    const stats = byCard[source.card.key] as CardStats;
+    const cardKey = source.card.key;
+    if (CARD_ACTIONS.has(type)) {
+      const kind: EventKind =
+        type === 'TActionCardHaste'
+          ? 'haste'
+          : type === 'TActionCardSlow'
+            ? 'slow'
+            : type === 'TActionCardFreeze'
+              ? 'freeze'
+              : 'charge';
+      for (const target of cardTargets(source, action)) {
+        events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount });
+        if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t + amount);
+        else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + amount);
+        else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + amount);
+        else target.charge += amount;
+      }
+      return;
+    }
+    for (const side of playerTarget(source, action)) {
+      const target = players[side];
+      const event = (kind: EventKind, value: number) =>
+        events.push({ t, kind, by: source.side, cardKey, target: side, amount: value, crit });
+      if (type === 'TActionPlayerDamage') {
+        hit(target, amount, true);
+        event('damage', amount);
+        if (side !== source.side) {
+          stats.damage += amount;
+          dealt[source.side].damage += amount;
+        }
+      } else if (type === 'TActionPlayerBurnApply') {
+        addToStack(target.burn, amount, cardKey);
+        event('burn', amount);
+      } else if (type === 'TActionPlayerPoisonApply') {
+        addToStack(target.poison, amount, cardKey);
+        event('poison', amount);
+      } else if (type === 'TActionPlayerShieldApply') {
+        event('shield', amount);
+        target.shield += amount;
+        stats.shield += amount;
+      } else if (type === 'TActionPlayerHeal') {
+        const healed = Math.max(0, Math.min(amount, target.maxHealth - target.health));
+        target.health += healed;
+        stats.heal += healed;
+        event('heal', healed);
+      } else if (type === 'TActionPlayerRegenApply') {
+        event('regen', amount);
+        target.regen += amount;
+        stats.regen += amount;
+      }
+    }
+  };
+
+  const pending: { at: number; source: CardState; action: Json; crit: boolean }[] = [];
+
+  const fire = (state: CardState, t: number) => {
+    const stats = byCard[state.card.key] as CardStats;
+    stats.uses += 1;
+    const crit = rng() * 100 < (state.card.attributes.CritChance ?? 0);
+    if (crit) stats.crits += 1;
+    const repeats = Math.max(1, Math.floor(state.card.attributes.Multicast ?? 1));
+    const key = state.card.key;
+    events.push({ t, kind: 'use', by: state.side, cardKey: key, target: key, amount: repeats, crit });
+    for (let m = 0; m < repeats; m++) {
+      for (const ability of state.fired)
+        pending.push({ at: t + m * constants.effectDelayMs, source: state, action: ability.action, crit });
+    }
+  };
+
+  const storm = constants.sandstorm;
+  let stormNext = storm.startsAtMs;
+  let stormTicks = 0;
+
+  snapshot(0);
+  let winner: Side | null = null;
+  let endMs = maxMs;
+  for (let t = STEP_MS; t <= maxMs; t += STEP_MS) {
+    // 1. Cooldowns charge at the speed they had at the start of this step, then full ones fire. A Frozen Item
+    //    waits, even when Charge filled it, and fires in the first step after its Freeze ends.
+    for (const state of cards) {
+      const cooldown = state.card.attributes.CooldownMax;
+      if (!cooldown || cooldown <= 0) continue;
+      const from = t - STEP_MS;
+      const frozen = from < state.freezeUntil;
+      const rate = frozen ? 0 : (from < state.hasteUntil ? 2 : 1) * (from < state.slowUntil ? 0.5 : 1);
+      state.charge += STEP_MS * rate;
+      if (!frozen && state.charge >= cooldown) {
+        state.charge -= cooldown;
+        fire(state, t);
+      }
+    }
+    // 2. Effects due by now, in the order they were scheduled.
+    pending.sort((a, b) => a.at - b.at);
+    while (pending.length > 0 && (pending[0] as (typeof pending)[number]).at <= t) {
+      const effect = pending.shift() as (typeof pending)[number];
+      apply(effect.source, effect.action, effect.crit, t);
+    }
+    // 3. Burn twice a second (Shield absorbs it), Poison and Regen every second (Poison ignores Shield).
+    for (const side of ['player', 'enemy'] as const) {
+      const p = players[side];
+      const by = other(side);
+      if (t % BURN_TICK_MS === 0 && p.burn.total > 0) {
+        const amount = p.burn.total;
+        hit(p, amount, true);
+        events.push({ t, kind: 'burnTick', by, target: side, amount });
+        credit(p.burn, amount, (source, share) => {
+          const stats = byCard[source];
+          if (!stats || stats.side === side) return;
+          stats.burn += share;
+          dealt[stats.side].burn += share;
+        });
+        const decay = Math.max(1, Math.round((amount * constants.burnDecrementPercent) / 100));
+        scaleStack(p.burn, Math.max(0, amount - decay));
+      }
+      if (t % SECOND_MS === 0) {
+        if (p.poison.total > 0) {
+          const amount = p.poison.total;
+          hit(p, amount, false);
+          events.push({ t, kind: 'poisonTick', by, target: side, amount });
+          credit(p.poison, amount, (source, share) => {
+            const stats = byCard[source];
+            if (!stats || stats.side === side) return;
+            stats.poison += share;
+            dealt[stats.side].poison += share;
+          });
+        }
+        if (p.regen > 0) {
+          const healed = Math.max(0, Math.min(p.regen, p.maxHealth - p.health));
+          p.health += healed;
+          events.push({ t, kind: 'regenTick', by: side, target: side, amount: healed });
+        }
+      }
+    }
+    // 4. The sandstorm, whose ticks fall between steps, hits both players.
+    while (stormNext <= t) {
+      const damage = storm.baseDamage + storm.damageIncrement * stormTicks;
+      for (const side of ['player', 'enemy'] as const) {
+        hit(players[side], damage, true);
+        dealt[other(side)].storm += damage;
+        events.push({ t, kind: 'storm', by: 'storm', target: side, amount: damage });
+      }
+      stormNext += Math.max(storm.tickFloorMs, storm.baseTickMs - storm.tickDecrementMs * stormTicks);
+      stormTicks += 1;
+    }
+    // 5. Someone down: a draw goes to the active player.
+    const playerDown = players.player.health <= 0;
+    const enemyDown = players.enemy.health <= 0;
+    if (playerDown || enemyDown) {
+      winner = enemyDown ? 'player' : 'enemy';
+      endMs = t;
+      snapshot(t);
+      break;
+    }
+    if (t % SNAPSHOT_MS === 0) snapshot(t);
+  }
+
+  for (const stats of Object.values(byCard)) {
+    stats.burn = Math.round(stats.burn);
+    stats.poison = Math.round(stats.poison);
+  }
+  return {
+    winner,
+    endMs,
+    final: { player: view(players.player), enemy: view(players.enemy) },
+    dealtTotal: { player: { ...dealt.player }, enemy: { ...dealt.enemy } },
+    events,
+    snapshots,
+    byCard,
+    unsupported,
+  };
+}
+
+function newPlayer(health: number): Player {
+  return { health, maxHealth: health, shield: 0, regen: 0, burn: emptyStack(), poison: emptyStack() };
+}
+
+function emptyDealt(): Dealt {
+  return { damage: 0, burn: 0, poison: 0, storm: 0 };
+}
+
+function view(p: Player): SideState {
+  return { health: p.health, shield: p.shield, burn: p.burn.total, poison: p.poison.total, regen: p.regen };
+}

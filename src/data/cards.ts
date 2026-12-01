@@ -1,28 +1,10 @@
 // Reading a card's numbers the way the game shows them (docs/GAME_DATA.md: tiers, default amounts, placeholders).
+import { AMOUNT_BY_ACTION, resolveOwnValue, TARGETS_BY_ACTION } from '../engine/values.ts';
 import type { Card, Tier } from './gameData.ts';
 
 export const TIER_ORDER: readonly Tier[] = ['Bronze', 'Silver', 'Gold', 'Diamond', 'Legendary'];
 
 export type Fx = 'damage' | 'burn' | 'poison' | 'shield' | 'heal' | 'regen';
-
-/** The attribute each action uses when it names no amount of its own. */
-const AMOUNT_BY_ACTION: Record<string, string> = {
-  TActionPlayerDamage: 'DamageAmount',
-  TActionPlayerHeal: 'HealAmount',
-  TActionPlayerShieldApply: 'ShieldApplyAmount',
-  TActionPlayerBurnApply: 'BurnApplyAmount',
-  TActionPlayerBurnRemove: 'BurnRemoveAmount',
-  TActionPlayerPoisonApply: 'PoisonApplyAmount',
-  TActionPlayerPoisonRemove: 'PoisonRemoveAmount',
-  TActionPlayerRegenApply: 'RegenApplyAmount',
-  TActionPlayerRageApply: 'RageApplyAmount',
-  TActionPlayerTempoApply: 'TempoApplyAmount',
-  TActionCardHaste: 'HasteAmount',
-  TActionCardSlow: 'SlowAmount',
-  TActionCardFreeze: 'FreezeAmount',
-  TActionCardCharge: 'ChargeAmount',
-  TActionCardReload: 'ReloadAmount',
-};
 
 /** Attributes the game stores in milliseconds (docs/GAME_DATA.md, "Attributes and their units"). */
 const MILLISECOND_ATTRIBUTES = new Set([
@@ -62,49 +44,7 @@ function seconds(ms: number): string {
   return String(Math.round(ms / 100) / 10);
 }
 
-/** The attribute holding how many cards an action picks when it names no count of its own. */
-const TARGETS_BY_ACTION: Record<string, string> = {
-  TActionCardHaste: 'HasteTargets',
-  TActionCardSlow: 'SlowTargets',
-  TActionCardFreeze: 'FreezeTargets',
-  TActionCardCharge: 'ChargeTargets',
-  TActionCardReload: 'ReloadTargets',
-  TActionCardFlyingStart: 'FlyingTargets',
-  TActionCardDisable: 'DisableTargets',
-  TActionCardDestroy: 'DestroyTargets',
-  TActionCardForceUse: 'ForceUseTargets',
-  TActionCardEnchant: 'EnchantTargets',
-  TActionCardUpgrade: 'UpgradeTargets',
-  TActionCardTransform: 'TransformTargets',
-};
-
 type Json = Record<string, unknown>;
-
-/**
- * A value the card fixes by itself: a `TFixedValue`, or one of its own attributes (target null or the card itself),
- * after its modifier. Null when it depends on other cards or the Fight.
- */
-function resolveValue(value: unknown, attributes: Record<string, number>): number | null {
-  const v = value as Json | null;
-  if (!v) return null;
-  if (v.$type === 'TFixedValue') return Number(v.Value ?? 0);
-  if (v.$type !== 'TReferenceValueCardAttribute') return null;
-  const target = v.Target as Json | null;
-  if (target && (target.$type !== 'TTargetCardSelf' || target.Conditions != null)) return null;
-  let amount = attributes[String(v.AttributeType)] ?? Number(v.DefaultValue ?? 0);
-  const modifier = v.Modifier as Json | null;
-  if (modifier) {
-    const by = resolveValue(modifier.Value, attributes);
-    if (by === null) return null;
-    if (modifier.ModifyMode === 'Multiply') amount *= by;
-    else if (modifier.ModifyMode === 'Add') amount += by;
-    else if (modifier.ModifyMode === 'Subtract') amount -= by;
-    else if (modifier.ModifyMode === 'Divide' && by !== 0) amount /= by;
-    else return null;
-    if (modifier.ShouldRound === true) amount = Math.round(amount);
-  }
-  return amount;
-}
 
 function show(amount: number | null | undefined, inMilliseconds: boolean): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return '?';
@@ -129,14 +69,14 @@ export function fillTooltip(card: Card, tier: Tier, text: string): string {
     if (!action) return '?';
     const type = String(action.$type);
     if (targets) {
-      if (action.TargetCount != null) return show(resolveValue(action.TargetCount, attributes), false);
+      if (action.TargetCount != null) return show(resolveOwnValue(action.TargetCount, attributes), false);
       const attribute = TARGETS_BY_ACTION[type];
       return show(attribute ? attributes[attribute] : undefined, false);
     }
     const defaultAttribute = AMOUNT_BY_ACTION[type];
     const inMs = MILLISECOND_ATTRIBUTES.has(defaultAttribute ?? String(action.AttributeType));
     const own = action.Value ?? action.ReferenceValue;
-    if (own != null) return show(resolveValue(own, attributes), inMs);
+    if (own != null) return show(resolveOwnValue(own, attributes), inMs);
     return show(defaultAttribute ? attributes[defaultAttribute] : undefined, inMs);
   });
 }
