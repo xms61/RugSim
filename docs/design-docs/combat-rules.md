@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-01
+last-verified: 2026-12-02
 ---
 
 # Combat rules
@@ -25,6 +25,12 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | Burn ticks on the Fight's clock (every 0.5 s from the start), not from when it was applied; Poison and Regen tick on whole seconds | assumed |
 | Within one moment, cooldowns fire first, then their effects, then Burn, Poison and Regen ticks, then the sandstorm; a player is checked for 0 Health only after all of them, so Regen can save a player Poison took to 0 that same moment | assumed |
 | Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
+| Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |
+| An Item's cooldown is `CooldownMax` minus `FlatCooldownReduction`, then reduced by `PercentCooldownReduction` percent; it never drops below one 50 ms step | assumed |
+| An aura raising max Health applies once, before the Fight starts, and raises current Health by the same amount | assumed |
+| An Item "can crit" (`TCardConditionalCanCrit`) when one of its abilities deals Damage, Burn, Poison or Shield, the effects a crit multiplies | assumed |
+| Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
+| An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
 | A crit multiplies an Item's weapon Damage, Burn, Poison and Shield by `CritPercentMultiplier` (200%, so double) | owner (what crits), data (200%) |
 | Heal and Regen don't crit (the owner's list leaves them out) | assumed |
 | Each use of an Item rolls for a crit once, against its `CritChance` | assumed |

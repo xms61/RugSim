@@ -1,6 +1,6 @@
 ---
 status: stub
-last-verified: 2026-12-01
+last-verified: 2026-12-02
 ---
 
 # Architecture
@@ -12,7 +12,7 @@ TODO(template): fill this in once the first code exists. Keep it to what a reade
 | :-- | :-- |
 | `scripts/` | Repo tooling: the doc, tracked-file, skills and branch checks, the agent guard hook, setup |
 | `docs/` | The system of record ([KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md)) |
-| `src/engine/` | The fight engine: pure TypeScript, imports no UI or data-loading code. `fight.ts` runs two Boards from the game's ability JSON by [the combat rules](docs/design-docs/combat-rules.md) and reports what it can't run; `values.ts` reads amounts; `board.ts` places Items |
+| `src/engine/` | The fight engine: pure TypeScript, imports no UI or data-loading code. `fight.ts` runs two Boards from the game's ability JSON by [the combat rules](docs/design-docs/combat-rules.md) and reports what it can't run; `conditions.ts` reads targets, conditions, prerequisites and values during a Fight; `values.ts` reads amounts a card fixes by itself; `board.ts` places Items |
 | `src/data/` | Reads The Bazaar's data: `gameData.ts` turns GameData.db rows into RugSim's trimmed game data; `cards.ts` reads a card's numbers at a tier and fills tooltips; `search.ts` filters Items. `vite.config.ts` serves the imported file at `/game-data.json` in dev and preview only |
 | `tools/` | Command-line tools run by Node 24 directly (type stripping), such as `import-data.ts` |
 | `src/ui/` | The React app (Layout A Workspace: Board, Item browser, inspector; the Build saved in the browser); `src/main.tsx` mounts it into `index.html` |

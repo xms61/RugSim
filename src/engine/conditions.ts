@@ -1,0 +1,389 @@
+// Targets, conditions, prerequisites and values in the game's JSON (docs/GAME_DATA.md), read during a Fight.
+// Each kind has a `...Problem` check that says, before the Fight, why the engine can't read it yet.
+
+export type Side = 'player' | 'enemy';
+
+type Json = Record<string, unknown>;
+
+/** A card as conditions see it, with its attributes as auras have changed them. */
+export interface CardView {
+  key: string;
+  side: Side;
+  socket: number;
+  width: number;
+  size: string;
+  tier: string;
+  tags: readonly string[];
+  hiddenTags: readonly string[];
+  templateId: string;
+  enchantment: string | null;
+  canCrit: boolean;
+  attributes: Record<string, number>;
+}
+
+export interface PlayerView {
+  health: number;
+  maxHealth: number;
+  shield: number;
+  burn: number;
+  poison: number;
+  regen: number;
+}
+
+export interface Scope {
+  cards: readonly CardView[];
+  source: CardView;
+  players: Record<Side, PlayerView>;
+  random: () => number;
+}
+
+const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
+  Health: 'health',
+  HealthMax: 'maxHealth',
+  Shield: 'shield',
+  Burn: 'burn',
+  Poison: 'poison',
+  HealthRegen: 'regen',
+};
+
+/** What an attribute is when a card doesn't list it: one use, no multicast. */
+export const ATTRIBUTE_DEFAULTS: Readonly<Record<string, number>> = { Multicast: 1 };
+
+/**
+ * The card attributes the engine reads. An aura, condition or value on any other attribute would change nothing or
+ * read a state the engine keeps elsewhere (Haste, Freeze) or doesn't model (Flying, Heated, ammo), so it is reported.
+ */
+const READ_ATTRIBUTES = new Set([
+  'CooldownMax',
+  'FlatCooldownReduction',
+  'PercentCooldownReduction',
+  'CritChance',
+  'Multicast',
+  'DamageAmount',
+  'HealAmount',
+  'ShieldApplyAmount',
+  'BurnApplyAmount',
+  'PoisonApplyAmount',
+  'RegenApplyAmount',
+  'HasteAmount',
+  'SlowAmount',
+  'FreezeAmount',
+  'ChargeAmount',
+  'HasteTargets',
+  'SlowTargets',
+  'FreezeTargets',
+  'ChargeTargets',
+  'BuyPrice',
+  'SellPrice',
+]);
+
+export function isReadAttribute(name: unknown): boolean {
+  return READ_ATTRIBUTES.has(String(name)) || /^Custom_\d+$/.test(String(name));
+}
+
+export function attributeOf(card: CardView, name: string): number {
+  return card.attributes[name] ?? ATTRIBUTE_DEFAULTS[name] ?? 0;
+}
+
+/** Board sections a Fight reads; the stash doesn't fight, so it holds no cards here. */
+const SECTIONS = new Set([
+  'SelfHand',
+  'SelfBoard',
+  'SelfHandAndStash',
+  'SelfNeighbors',
+  'SelfStash',
+  'OpponentHand',
+  'OpponentBoard',
+  'OpponentHandAndStash',
+  'AllHands',
+  'AllBoards',
+]);
+
+const CARD_CONDITIONS = new Set([
+  'TCardConditionalAttribute',
+  'TCardConditionalTag',
+  'TCardConditionalHiddenTag',
+  'TCardConditionalSize',
+  'TCardConditionalTier',
+  'TCardConditionalId',
+  'TCardConditionalHasEnchantment',
+  'TCardConditionalCanCrit',
+  'TCardConditionalAnd',
+  'TCardConditionalOr',
+]);
+
+const VALUES = new Set([
+  'TFixedValue',
+  'TReferenceValueCardAttribute',
+  'TReferenceValuePlayerAttribute',
+  'TReferenceValueCardCount',
+  'TReferenceValueUniqueCardCount',
+  'TReferenceValueCardAttributeAggregate',
+]);
+
+const CARD_TARGETS = new Set(['TTargetCardSelf', 'TTargetCardRandom', 'TTargetCardSection', 'TTargetCardPositional']);
+const POSITIONAL_MODES = new Set(['Neighbor', 'LeftCard', 'RightCard', 'AllLeftCards', 'AllRightCards']);
+const PLAYER_TARGETS = new Set(['TTargetPlayerRelative', 'TTargetPlayerAbsolute', 'TTargetPlayer']);
+
+function list(value: unknown): Json[] {
+  return Array.isArray(value) ? (value as Json[]) : [];
+}
+
+export function compare(a: number, operator: unknown, b: number): boolean {
+  switch (operator) {
+    case 'Equal':
+      return a === b;
+    case 'NotEqual':
+      return a !== b;
+    case 'GreaterThan':
+      return a > b;
+    case 'GreaterThanOrEqual':
+      return a >= b;
+    case 'LessThan':
+      return a < b;
+    case 'LessThanOrEqual':
+      return a <= b;
+    default:
+      return false;
+  }
+}
+
+// ---- Checks before the Fight -------------------------------------------------------------------------------------
+
+export function conditionProblem(condition: unknown): string | null {
+  const c = condition as Json | null;
+  if (!c) return null;
+  const type = String(c.$type);
+  if (type === 'TPlayerConditionalAttribute') {
+    return String(c.Attribute) in PLAYER_ATTRIBUTES
+      ? valueProblem(c.ComparisonValue)
+      : `player attribute ${String(c.Attribute)} is not simulated yet`;
+  }
+  if (!CARD_CONDITIONS.has(type)) return `condition ${type} is not simulated yet`;
+  if (type === 'TCardConditionalAnd' || type === 'TCardConditionalOr') {
+    for (const inner of list(c.Conditions)) {
+      const problem = conditionProblem(inner);
+      if (problem) return problem;
+    }
+  }
+  if (type === 'TCardConditionalAttribute') {
+    if (!isReadAttribute(c.Attribute)) return `attribute ${String(c.Attribute)} is not simulated yet`;
+    return valueProblem(c.ComparisonValue);
+  }
+  return null;
+}
+
+export function targetProblem(target: unknown, forCards: boolean): string | null {
+  const t = target as Json | null;
+  if (!t) return null;
+  const kind = String(t.$type);
+  if (!(forCards ? CARD_TARGETS : PLAYER_TARGETS).has(kind)) return `target ${kind} is not simulated yet`;
+  if (kind === 'TTargetCardPositional' && !POSITIONAL_MODES.has(String(t.TargetMode))) {
+    return `positional target ${String(t.TargetMode)} is not simulated yet`;
+  }
+  if ((kind === 'TTargetCardSection' || kind === 'TTargetCardRandom') && t.TargetSection != null) {
+    if (!SECTIONS.has(String(t.TargetSection))) return `section ${String(t.TargetSection)} is not simulated yet`;
+  }
+  return conditionProblem(t.Conditions);
+}
+
+export function valueProblem(value: unknown): string | null {
+  const v = value as Json | null;
+  if (!v) return null;
+  const type = String(v.$type);
+  if (!VALUES.has(type)) return `value ${type} is not simulated yet`;
+  if (type === 'TReferenceValueCardAttribute' || type === 'TReferenceValueCardAttributeAggregate') {
+    if (!isReadAttribute(v.AttributeType)) return `attribute ${String(v.AttributeType)} is not simulated yet`;
+  }
+  if (type === 'TReferenceValuePlayerAttribute' && !(String(v.AttributeType) in PLAYER_ATTRIBUTES)) {
+    return `player attribute ${String(v.AttributeType)} is not simulated yet`;
+  }
+  if (type !== 'TFixedValue' && type !== 'TReferenceValuePlayerAttribute') {
+    const problem = targetProblem(v.Target, true);
+    if (problem) return problem;
+  }
+  if (type === 'TReferenceValuePlayerAttribute') {
+    const problem = targetProblem(v.Target, false);
+    if (problem) return problem;
+  }
+  const modifier = v.Modifier as Json | null;
+  return modifier ? valueProblem(modifier.Value) : null;
+}
+
+export function prerequisiteProblem(prerequisite: unknown): string | null {
+  const p = prerequisite as Json;
+  const type = String(p.$type);
+  if (type === 'TPrerequisiteCardCount') return targetProblem(p.Subject, true);
+  if (type === 'TPrerequisitePlayer') return targetProblem(p.Subject, false);
+  return `prerequisite ${type} is not simulated yet`;
+}
+
+// ---- Reading during the Fight ------------------------------------------------------------------------------------
+
+export function matches(condition: unknown, card: CardView, scope: Scope): boolean {
+  const c = condition as Json | null;
+  if (!c) return true;
+  const result = test(c, card, scope);
+  return c.IsNot === true ? !result : result;
+}
+
+function test(c: Json, card: CardView, scope: Scope): boolean {
+  switch (c.$type) {
+    case 'TCardConditionalAnd':
+      return list(c.Conditions).every((inner) => matches(inner, card, scope));
+    case 'TCardConditionalOr':
+      return list(c.Conditions).some((inner) => matches(inner, card, scope));
+    case 'TCardConditionalAttribute': {
+      const against = resolveValue(c.ComparisonValue, scope) ?? 0;
+      return compare(attributeOf(card, String(c.Attribute)), c.ComparisonOperator, against);
+    }
+    case 'TCardConditionalTag':
+    case 'TCardConditionalHiddenTag': {
+      const have = c.$type === 'TCardConditionalTag' ? card.tags : card.hiddenTags;
+      const wanted = list(c.Tags) as unknown as string[];
+      if (c.Operator === 'All') return wanted.every((tag) => have.includes(tag));
+      if (c.Operator === 'None') return !wanted.some((tag) => have.includes(tag));
+      return wanted.some((tag) => have.includes(tag));
+    }
+    case 'TCardConditionalSize':
+      return (list(c.Sizes) as unknown as string[]).includes(card.size);
+    case 'TCardConditionalTier':
+      return (list(c.Tiers) as unknown as string[]).includes(card.tier);
+    case 'TCardConditionalId':
+      return card.templateId === c.Id;
+    case 'TCardConditionalHasEnchantment':
+      return c.Enchantment == null ? card.enchantment !== null : card.enchantment === c.Enchantment;
+    case 'TCardConditionalCanCrit':
+      return card.canCrit;
+    default:
+      return false;
+  }
+}
+
+function playerMatches(condition: unknown, player: PlayerView, scope: Scope): boolean {
+  const c = condition as Json | null;
+  if (!c) return true;
+  const field = PLAYER_ATTRIBUTES[String(c.Attribute)];
+  const result =
+    field !== undefined && compare(player[field], c.ComparisonOperator, resolveValue(c.ComparisonValue, scope) ?? 0);
+  return c.IsNot === true ? !result : result;
+}
+
+const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player');
+
+/** The players a player target picks, relative to the source card's owner. */
+export function pickPlayers(target: unknown, scope: Scope, fallback: 'Self' | 'Opponent'): Side[] {
+  const t = target as Json | null;
+  const own = scope.source.side;
+  const sides: Side[] =
+    t?.$type === 'TTargetPlayerAbsolute'
+      ? [own]
+      : (t ? String(t.TargetMode) : fallback) === 'Both'
+        ? [own, other(own)]
+        : [(t ? String(t.TargetMode) : fallback) === 'Opponent' ? other(own) : own];
+  return t?.Conditions ? sides.filter((side) => playerMatches(t.Conditions, scope.players[side], scope)) : sides;
+}
+
+/** The cards a card target picks; `count` limits a random pick. Stash sections count as the Board in a Fight. */
+export function pickCards(target: unknown, scope: Scope, count = 1): CardView[] {
+  const t = (target ?? { $type: 'TTargetCardSelf' }) as Json;
+  const source = scope.source;
+  const keep = (cards: CardView[]) => cards.filter((card) => matches(t.Conditions, card, scope));
+  const kind = String(t.$type);
+  if (kind === 'TTargetCardSelf') return keep([source]);
+  const mine = scope.cards.filter((c) => c.side === source.side);
+  if (kind === 'TTargetCardPositional') {
+    const start = source.socket;
+    const end = start + source.width;
+    const left = mine.filter((c) => c.socket + c.width === start);
+    const right = mine.filter((c) => c.socket === end);
+    const mode = String(t.TargetMode);
+    const picked =
+      mode === 'LeftCard'
+        ? left
+        : mode === 'RightCard'
+          ? right
+          : mode === 'Neighbor'
+            ? [...left, ...right]
+            : mode === 'AllLeftCards'
+              ? mine.filter((c) => c.socket < start)
+              : mine.filter((c) => c.socket >= end);
+    return keep(t.IncludeOrigin === true ? [source, ...picked] : picked);
+  }
+  const section = String(t.TargetSection ?? 'OpponentHand');
+  let pool: CardView[];
+  if (section === 'SelfStash') pool = [];
+  else if (section === 'SelfNeighbors') {
+    pool = mine.filter((c) => c.socket + c.width === source.socket || c.socket === source.socket + source.width);
+  } else if (section.startsWith('Self')) pool = [...mine];
+  else if (section.startsWith('Opponent')) pool = scope.cards.filter((c) => c.side !== source.side);
+  else pool = [...scope.cards];
+  if (t.ExcludeSelf === true) pool = pool.filter((c) => c !== source);
+  pool = keep(pool);
+  if (kind === 'TTargetCardSection') return pool;
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(scope.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j] as CardView, pool[i] as CardView];
+  }
+  return pool.slice(0, Math.max(0, Math.floor(count)));
+}
+
+export function prerequisitesHold(prerequisites: unknown, scope: Scope): boolean {
+  return list(prerequisites).every((p) => {
+    if (p.$type === 'TPrerequisiteCardCount') {
+      return compare(pickCards(p.Subject, scope, Number.POSITIVE_INFINITY).length, p.Comparison, Number(p.Amount ?? 0));
+    }
+    if (p.$type === 'TPrerequisitePlayer') {
+      return pickPlayers(p.Subject, scope, 'Self').length > 0;
+    }
+    return false;
+  });
+}
+
+/** A value read in the Fight: fixed, or from cards and players as they are now. Null when it can't be read. */
+export function resolveValue(value: unknown, scope: Scope): number | null {
+  const v = value as Json | null;
+  if (!v) return null;
+  let amount: number;
+  switch (v.$type) {
+    case 'TFixedValue':
+      return Number(v.Value ?? 0);
+    case 'TReferenceValueCardAttribute': {
+      const [card] = pickCards(v.Target, scope, 1);
+      amount = card ? attributeOf(card, String(v.AttributeType)) : Number(v.DefaultValue ?? 0);
+      break;
+    }
+    case 'TReferenceValueCardAttributeAggregate':
+      amount = pickCards(v.Target, scope, Number.POSITIVE_INFINITY).reduce(
+        (sum, card) => sum + attributeOf(card, String(v.AttributeType)),
+        0,
+      );
+      break;
+    case 'TReferenceValueCardCount':
+      amount = pickCards(v.Target, scope, Number.POSITIVE_INFINITY).length;
+      break;
+    case 'TReferenceValueUniqueCardCount':
+      amount = new Set(pickCards(v.Target, scope, Number.POSITIVE_INFINITY).map((c) => c.templateId)).size;
+      break;
+    case 'TReferenceValuePlayerAttribute': {
+      const [side] = pickPlayers(v.Target, scope, 'Self');
+      const field = PLAYER_ATTRIBUTES[String(v.AttributeType)];
+      amount = side && field ? scope.players[side][field] : Number(v.DefaultValue ?? 0);
+      break;
+    }
+    default:
+      return null;
+  }
+  const modifier = v.Modifier as Json | null;
+  if (modifier) {
+    const by = resolveValue(modifier.Value, scope);
+    if (by === null) return null;
+    if (modifier.ModifyMode === 'Multiply') amount *= by;
+    else if (modifier.ModifyMode === 'Add') amount += by;
+    else if (modifier.ModifyMode === 'Subtract') amount -= by;
+    else if (modifier.ModifyMode === 'Divide' && by !== 0) amount /= by;
+    else return null;
+    if (modifier.ShouldRound === true) amount = Math.round(amount);
+  }
+  return amount;
+}
