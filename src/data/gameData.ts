@@ -34,6 +34,8 @@ export interface Card {
   auras: Record<string, unknown>;
   enchantments: Record<string, Record<string, unknown>>;
   tooltips: { text: string; type: string }[];
+  /** `Always`: in shops. `GuidOnly`: only from Monsters, quests or other Items. `Never`: the game's test cards. */
+  spawning: string;
 }
 
 export interface MonsterItem {
@@ -77,7 +79,8 @@ export interface CombatConstants {
 }
 
 export interface GameData {
-  version: 1;
+  /** 2 added `spawning` to cards. */
+  version: 2;
   items: Card[];
   skills: Card[];
   monsters: Monster[];
@@ -204,6 +207,7 @@ function toCard(raw: Json): Card {
     auras: stripNoise(asObject(raw.Auras)) as Record<string, unknown>,
     enchantments,
     tooltips: tooltipsOf(localization),
+    spawning: typeof raw.SpawningEligibility === 'string' ? raw.SpawningEligibility : 'Always',
   };
 }
 
@@ -318,7 +322,7 @@ export function transformGameData(raw: RawTables): ImportResult {
     .map((l) => ({ level: Number(l.Level), healthIncrease: Number(l.HealthIncrease) }))
     .sort((a, b) => a.level - b.level);
   return {
-    data: { version: 1, items, skills, monsters, encounters, levelHealth, combat: toCombat(raw.gameModes) },
+    data: { version: 2, items, skills, monsters, encounters, levelHealth, combat: toCombat(raw.gameModes) },
     problems,
   };
 }

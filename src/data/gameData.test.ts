@@ -11,6 +11,7 @@ function blade() {
     $type: 'TCardItem',
     Id: 'item-blade',
     InternalName: 'Test Blade',
+    SpawningEligibility: 'Always',
     InternalDescription: 'dev note',
     TranslationKey: 'abc',
     ArtKey: 'art-1',
@@ -91,6 +92,7 @@ function charm() {
     $type: 'TCardItem',
     Id: 'item-charm',
     InternalName: 'Test Charm',
+    SpawningEligibility: 'GuidOnly',
     Size: 'Small',
     Heroes: ['Common'],
     Tags: [],
@@ -189,10 +191,11 @@ function tables(overrides: Partial<RawTables> = {}): RawTables {
 describe('transformGameData', () => {
   it('keeps items and skills, drops other card kinds, and names cards by their display title', () => {
     const { data } = transformGameData(tables());
-    expect(data.items.map((c) => [c.id, c.name, c.size])).toEqual([
-      ['item-blade', 'Test Blade', 'Medium'],
-      ['item-charm', 'Test Charm', 'Small'],
+    expect(data.items.map((c) => [c.id, c.name, c.size, c.spawning])).toEqual([
+      ['item-blade', 'Test Blade', 'Medium', 'Always'],
+      ['item-charm', 'Test Charm', 'Small', 'GuidOnly'],
     ]);
+    expect(data.skills[0]?.spawning).toBe('Always');
     expect(data.skills.map((c) => c.id)).toEqual(['skill-focus']);
   });
 
@@ -269,6 +272,7 @@ describe('transformGameData', () => {
 
   it('reads combat encounters, combat constants and level-up health', () => {
     const { data } = transformGameData(tables());
+    expect(data.version).toBe(2);
     expect(data.encounters).toEqual([
       { id: 'enc-1', name: 'Test Duel', monsterId: 'mon-1', level: 3, sandstorm: true },
     ]);
