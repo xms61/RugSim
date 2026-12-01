@@ -1,6 +1,6 @@
-# TODO(template): Project name
+# RugSim
 
-TODO(template): One sentence on what this project is and who it is for.
+A fight simulator and theorycrafting web app for players of The Bazaar: assemble item builds, see their damage and how it scales over a fight, compare builds side by side, and test them against configurable enemy archetypes and the game's monsters.
 
 This file is the map, not the manual: it says which doc to read for which task. The repository is the system of record; what is not written in the repo does not exist for the next session. Read only the docs your task needs.
 
@@ -12,6 +12,7 @@ This file is the map, not the manual: it says which doc to read for which task. 
 | [docs/PLANS.md](docs/PLANS.md) | Starting a project, feature or work that spans sessions, splitting it into tickets, or picking up a ticket |
 | [docs/exec-plans/active/](docs/exec-plans/active/) | Resuming work, or before starting something that may already be planned |
 | [docs/exec-plans/tech-debt-tracker.md](docs/exec-plans/tech-debt-tracker.md) | Taking a shortcut, or looking for known gaps |
+| [docs/GAME_DATA.md](docs/GAME_DATA.md) | Importing or interpreting The Bazaar's data: cards, abilities, targets, values, monsters, combat constants, and the rules no file holds |
 | [docs/CODE_STYLE.md](docs/CODE_STYLE.md) | Writing code, commits or pull requests, or cutting a release |
 | [docs/TESTING.md](docs/TESTING.md) | Running or writing tests |
 | [docs/SECURITY.md](docs/SECURITY.md) | Handling input, secrets or dependencies, or touching CI |

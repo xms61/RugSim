@@ -26,7 +26,8 @@ Turn the template into this project's repository: the stack chosen and set up, `
 - [ ] No template placeholders left; `.github/README.md` deleted
 
 ## Decision log
-- (none yet)
+- 2026-12-01: The project is RugSim, a fight simulator and theorycrafting web app for players of The Bazaar ([combat simulator plan](2026-12-01-combat-simulator.md)).
+- 2026-12-01: Stack is Vite, React and TypeScript, with Vitest, chosen by the owner. Setting it up is milestone 1 of the [combat simulator plan](2026-12-01-combat-simulator.md). Linter, formatter, license, team size and auto mode are not decided yet.
 
 ## Surprises
 - (none yet)

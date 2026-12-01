@@ -1,0 +1,159 @@
+---
+status: draft
+last-verified: 2026-12-01
+---
+
+# Game data
+
+What The Bazaar's own data files hold and how to read them, as far as a survey of the files showed on 2026-12-01. The simulator's engine interprets this data, so this doc is the reference for the importer and the engine. Why none of the data is committed is in [game data stays local](design-docs/game-data-stays-local.md).
+
+Each fact below is marked by where it comes from: **data** (read straight from the files), **inferred** (a reading of the data that fits every example seen, not confirmed in game) or **assumed** (game rules the files don't hold; confirm with the owner before relying on them).
+
+## Where it lives
+| File | What it is |
+| :-- | :-- |
+| `%USERPROFILE%\AppData\LocalLow\Tempo Storm\The Bazaar\prod\cache\GameData.db` | The live data, which the game downloads when it starts. Use this one. On 2026-11-20 it held 3,445 cards: 1,452 items, 582 skills and 184 combat encounters, plus 179 monsters |
+| `<Steam library>\steamapps\common\The Bazaar\TheBazaar_Data\StreamingAssets\GameData.db.zip` | The copy shipped with the install. Months older (1,146 items on 2026-12-01); don't use it |
+| `...\prod\cache\cards.json`, `...\The Bazaar\cache\cards.json` | Older JSON exports from before the SQLite file; stale |
+
+`GameData.db` is SQLite. Node's built-in `node:sqlite` (`DatabaseSync`, opened read-only) reads it with no dependency. Every table is `(Id, Data)`, where `Data` is a UTF-8 JSON blob. The tables are `cards`, `monsters`, `game_modes`, `level_ups`, `seasons`, `challenges`, `collectibles` and `tooltips`.
+
+Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPlayerDamage`, `TTargetCardSelf`, ...). The engine dispatches on `$type`.
+
+## Cards: items and skills
+`cards` holds every card kind; the simulator needs `TCardItem` and `TCardSkill`. Encounters, events and other `TCardEncounter*` cards are run content.
+
+| Field | Meaning |
+| :-- | :-- |
+| `Id`, `InternalName`, `Localization.Title.Text` | Template id, internal name and display name. Some names repeat across ids (each hero's "Package" items), so key everything by `Id` |
+| `Size` | `Small`, `Medium` or `Large`: 1, 2 or 3 board sockets (inferred). Every skill is `Medium` and takes no socket |
+| `Heroes` | `Pygmalien`, `Vanessa`, `Mak`, `Dooley`, `Karnok`, `Jules`, `Stelle`, `Hero8`, or `Common` for neutral items |
+| `Tags` | Visible types such as `Weapon`, `Tool`, `Friend`, `Food`, `Aquatic`. Conditions match on them |
+| `HiddenTags` | What the card does (`Damage`, `Burn`, `Shield`, `Haste`, `Flying`, ...) and what it scales with (`...Reference`). Good filters for the item browser |
+| `StartingTier`, `Tiers` | `Bronze`, `Silver`, `Gold`, `Diamond`, `Legendary`. Each tier lists only the attributes that change; a tier's attributes are the starting tier's, overwritten in order by each later tier (data: Katana's Silver tier has no `CooldownMax` and keeps Bronze's). Each tier also lists its `AbilityIds`, `AuraIds` and `TooltipIds`; 25 items gain abilities at higher tiers |
+| `Abilities` | Map from id to an ability: `Trigger`, `Action`, optional `Prerequisites`, `ActiveIn`, `Priority` |
+| `Auras` | Map from id to an aura: a continuous `Action` with optional `Prerequisites` and `ActiveIn` |
+| `Enchantments` | Map from enchantment name (`Heavy`, `Icy`, `Turbo`, `Shielded`, `Toxic`, `Fiery`, `Mossy`, `Restorative`, `Obsidian`, `Deadly`, `Shiny`, `Radiant`, `Golden`) to the extra `Attributes`, `Abilities`, `Auras`, `Tags` and `HiddenTags` it adds. Its ability and aura ids are `e1`, `e2`. Each item lists the enchantments it can take, and the same name can mean different numbers on different items |
+| `Localization.Tooltips` | Tooltip lines, each `Active` or `Passive`, with placeholders the UI fills in (below) |
+
+1,033 of the 1,452 items have a `CooldownMax` and fire on their own; the rest are passive (auras and triggered abilities only).
+
+### Attributes and their units
+Card attributes live in a tier's `Attributes` and change during a fight. Data unless noted:
+- Times are milliseconds: `CooldownMax`, `HasteAmount`, `SlowAmount`, `FreezeAmount`, `ChargeAmount`, `FlatCooldownReduction`, and duration-like `Custom_N` values (Dive Weights' `Custom_0: 1000` reads as "1 second" in its tooltip).
+- Percentages are whole numbers: `CritChance` 50 is 50%; `PercentCooldownReduction`, `PercentSlowReduction`, `PercentFreezeReduction`, `PercentDamageReduction`.
+- `DamageCrit` adds percentage points to the crit multiplier (Cutlass: +100 with the tooltip "double Crit Damage"); the base multiplier is the game mode's `CritPercentMultiplier`, 200 (inferred).
+- `Multicast` is how many times one use repeats the item's fired abilities (inferred).
+- `AmmoMax` and `Ammo` limit uses until a reload (inferred).
+- `Custom_0` to `Custom_12` are per-item counters and parameters; only the item's own abilities and tooltips give them meaning.
+- `Flying`, `Tiny`, `Heated`, `Chilled` are 0/1 or count states that conditions test.
+- `BuyPrice`, `SellPrice` matter in combat only where an ability scales with value.
+
+Player attributes include `Health`, `HealthMax`, `Shield`, `Burn`, `Poison`, `HealthRegen`, `Rage`, `RageMax`, `Enraged`, `EnragedDurationMax`, `Tempo`, `Gold`, `Level`, `Income` and `Experience`.
+
+### Default amounts: an action with no `Value`
+Most actions name no amount and use the card's own attribute (inferred from the tier attribute names):
+
+| Action | Amount | Number of targets |
+| :-- | :-- | :-- |
+| `TActionPlayerDamage` | `DamageAmount` | - |
+| `TActionPlayerHeal` | `HealAmount` | - |
+| `TActionPlayerShieldApply` | `ShieldApplyAmount` | - |
+| `TActionPlayerBurnApply` / `BurnRemove` | `BurnApplyAmount` / `BurnRemoveAmount` | - |
+| `TActionPlayerPoisonApply` / `PoisonRemove` | `PoisonApplyAmount` / `PoisonRemoveAmount` | - |
+| `TActionPlayerRegenApply` | `RegenApplyAmount` | - |
+| `TActionPlayerRageApply`, `TActionPlayerTempoApply` | `RageApplyAmount`, `TempoApplyAmount` | - |
+| `TActionCardHaste`, `Slow`, `Freeze` | `HasteAmount`, `SlowAmount`, `FreezeAmount` (ms) | `HasteTargets`, `SlowTargets`, `FreezeTargets` |
+| `TActionCardCharge`, `Reload` | `ChargeAmount` (ms), `ReloadAmount` | `ChargeTargets`, `ReloadTargets` |
+| `TActionCardFlyingStart`, `Disable`, `Destroy`, `ForceUse`, `Enchant`, `Upgrade`, `Transform` | - | `FlyingTargets`, `DisableTargets`, `DestroyTargets`, `ForceUseTargets`, `EnchantTargets`, `UpgradeTargets`, `TransformTargets` |
+
+Player actions can instead carry a `ReferenceValue`; card actions a `Value` and a `TargetCount`. Both override the defaults. A `TargetCount` or targets attribute applies only to random and section targets; with no count, a random target picks one card (inferred).
+
+### Tooltip placeholders
+`{ability.N}` is ability N's amount, and `{ability.N.targets}` its target count. `{aura.N}` is aura N's value and `{aura.N.mod}` its modifier. `{TempoCost}` and `{custom_N}` name attributes. Times show in seconds, so divide ms by 1,000 (inferred from "Haste an item {ability.0} second(s)" with `HasteAmount: 2000`).
+
+## Abilities
+An ability runs its `Action` when its `Trigger` fires and every `Prerequisite` holds.
+
+**`ActiveIn`**: `HandOnly` or `HandAndStash`. The "hand" is the board, the sockets that fight; the stash is storage that doesn't fight. A fight only needs hand cards and skills (data: target sections are named `SelfHand`, `OpponentHand`, `SelfBoard`, `SelfStash`).
+
+**`Priority`**: `Immediate`, `Highest`, `High`, `Medium`, `Low`, `Lowest`. This is presumably the order in which abilities triggered by the same event resolve (inferred).
+
+**Triggers that happen in a fight**, by how often they occur: `TTriggerOnCardFired` (the card's own cooldown completed: the item's main effect), `TTriggerOnItemUsed` (a `Subject` card was used), `TTriggerOnCardCritted`, `TTriggerOnPlayerAttributeChanged` (`AttributeType` with `ChangeType` `Gain` or `Loss`, often `Health`), `TTriggerOnPlayerEnraged`, `TTriggerOnCardPerformedSlow`, `Freeze`, `Haste`, `Burn`, `Poison`, `Heal`, `Regen`, `Shield`, `Damage`, `Destruction`, `Reload` and `OverHeal` (a `Subject` card did that, optionally to a `Target`), `TTriggerOnBeforeCardDestroyed`, `TTriggerOnFightStarted`, `TTriggerOnBeforeItemUsed`, `TTriggerOnCardAttributeChanged`, `TTriggerOnCardStartedFlying`, `TTriggerOnCardStoppedFlying`, `TTriggerOnCardStartsFlying`, `TTriggerOnPlayerDied` (revives), `TTriggerOnPlayerEnrageEnded`, `TTriggerOnPlayerDamaged`, `TTriggerOnCardCharged`, `TTriggerOnCardDisabled`, `TTriggerOnSandstorm`, and `TTriggerOr` (any of `Triggers`).
+
+**Run-only triggers** never fire in a fight and the engine can skip them: `OnCardSold`, `OnCardPurchased`, `OnCardSelected`, `OnDayStarted`, `OnHourStarted`, `OnEncounter*`, `OnCardUpgraded`, `OnCardQuestCompleted`, `OnCardEnchanted`, `OnCardTransformed`, `OnCardAfterTransform`, `OnCardRepaired`, and `OnFightEnded` (rewards after the fight).
+
+**Actions that matter in a fight**: the player actions in the table above, plus `TActionPlayerModifyAttribute` (`HealthMax`, `PercentDamageReduction`, `HealthRegen`, `Rage`; the rest are economy), `TActionPlayerReviveHeal`, `TActionCardModifyAttribute` (changes a card attribute by `Add`, `Subtract` or `Multiply`, optionally for a `Duration`), `TActionCardFlyingStart`, `FlyingStop` and `FlyingToggle`, `TActionCardDisable`, `TActionCardDestroy`, `TActionCardForceUse`, `TActionCardRepair`, `TActionCardEnchant` and `EnchantRandom`, `TActionCardAddTags*`, `TActionCardBeginSandstorm`, and `TActionAnd` (all of `Actions`). An action can carry a `Cost`, such as `TActionCostPlayerAttribute` (spend `Tempo`).
+
+**Run-only actions**: `TActionGameSpawnCards`, `TActionGameDealCards`, `TActionGameReroll`, `TActionGameAddToExclusionSet`, `TActionExitReplacementSet`, `TActionPlayerPortrait*`, and `TActionCardUpgrade` and `TActionCardTransform`, which mostly fire in shops.
+
+## Auras
+An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribute` changes a card attribute by `Add`, `Subtract` or `Multiply`; `TAuraActionPlayerModifyAttribute` changes a player attribute, and also has `AdditiveMultiply`; `TAuraActionCardAddTagsList` and `AddTagsBySource` add tags. Auras with `Value`s that read other attributes make attributes depend on each other (Atlatl: cooldown reduced by 1% per point of its own damage), so the engine recomputes them rather than applying them once.
+
+## Targets
+| `$type` | Picks |
+| :-- | :-- |
+| `TTargetCardSelf` | The card itself |
+| `TTargetCardSection` | Every card in `TargetSection` (`SelfHand`, `OpponentHand`, `AllHands`, `SelfBoard`, ...), `ExcludeSelf` optional |
+| `TTargetCardRandom` | Random cards from a section; how many comes from the action |
+| `TTargetCardPositional` | By position from `Origin` (`Self`): `Neighbor`, `LeftCard`, `RightCard`, `AllLeftCards`, `AllRightCards`, with `IncludeOrigin` |
+| `TTargetCardXMost` | `LeftMostCard` or `RightMostCard` of a section |
+| `TTargetCardTriggerSource`, `TTargetCardTriggerTarget` | The card that caused the trigger, or the one it acted on |
+| `TTargetPlayerRelative` | `Self` or `Opponent`, relative to the card's owner |
+| `TTargetPlayerAbsolute` | `Player`: the human player in a run. In a fight, treat it as the card's owner (inferred) |
+| `TTargetPlayer` | `Opponent` or `Both` |
+
+Any target can carry `Conditions` that filter the cards or players it picks.
+
+## Conditions
+Card conditions: `TCardConditionalTag` and `HiddenTag` (`Tags` with `Operator` `Any`, `All` or `None`), `Attribute` (`Attribute`, `ComparisonOperator`, `ComparisonValue`), `Size`, `Tier`, `Id`, `Type`, `HasEnchantment`, `EnchantmentEligible`, `CanCrit`, `Hero`, `PlayerHero`, `TriggerSource`, `AttributeHighest` and `AttributeLowest` (the card with the most or least of an attribute), `SizeLargest`, `SizeSmallest`, combined with `TCardConditionalAnd` and `Or`. Most have `IsNot`. Player conditions: `TPlayerConditionalAttribute`. Run conditions (`TRunConditional*`) test the day or hour and are run-only.
+
+Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`.
+
+## Prerequisites
+`TPrerequisiteCardCount` (the `Subject` target picks a number of cards that compares to `Amount`; "has an adjacent Aquatic item" is a positional subject compared `Equal` to 1), `TPrerequisitePlayer` (a player target whose conditions hold), `TPrerequisiteCardAttributeComparator` (two attributes compared), and `TPrerequisiteRun` (run-only).
+
+## Values
+| `$type` | Value |
+| :-- | :-- |
+| `TFixedValue` | `Value`; a missing `Value` is 0 |
+| `TReferenceValueCardAttribute` | `AttributeType` of the `Target` card; a null target is the card itself |
+| `TReferenceValuePlayerAttribute` | `AttributeType` of the `Target` player |
+| `TReferenceValueCardCount`, `UniqueCardCount` | How many cards the `Target` picks |
+| `TReferenceValueCardTagCount` | How many tags the target cards have (`Distinct`) |
+| `TReferenceValueCardAttributeAggregate` | The sum of an attribute over the target cards |
+| `TReferenceValueAttributeChange` | How much the attribute changed in the trigger that fired |
+| `TReferenceValue*Unscaled` | Unknown: probably the attribute before auras scale it |
+| `TRangeValue` | A random value from `MinValue` to `MaxValue` |
+
+Reference values can carry a `DefaultValue` and a `Modifier` `{ModifyMode, Value, ShouldRound}`, where `ModifyMode` is `Multiply`, `Add`, `Subtract` or `Divide`, applied after reading the reference.
+
+Durations: `TDeterminantDuration` `UntilEndOfCombat`, `UntilEndOfDay` or `UntilEndOfHour`, or `TCombatDuration` `DurationInMs`. A null duration on `TActionCardModifyAttribute` is permanent; in a single fight that is the same as until the end of combat.
+
+## Monsters
+`monsters` rows hold a `Player`: `Attributes` (`HealthMax`, `Level`, `RageMax`, `EnragedDurationMax`), `Hand.Items` (each a `TemplateId`, `Tier`, `EnchantmentType` and `SocketId` from `Socket_0` to `Socket_9`, the item's leftmost socket), `Skills` (`TemplateId`, `Tier`), and `Socket.Effects` (bonuses tied to sockets). `Hand.UnlockedSlots` is a bit mask of open sockets (252 is sockets 2 to 7). 17 of 1,047 monster items name a template missing from `cards`, and 8 placements overlap or run past socket 9; the importer should skip and report both. The combat encounters in `cards` (`TCardEncounterCombat`) name a monster through `CombatantType.MonsterTemplateId` and `Level`, and say whether `SandstormEnabled` is set.
+
+## Combat constants
+`game_modes` holds one row, "Base GameMode". Its combat fields (data, with the meaning inferred):
+- `CritPercentMultiplier`: 200, so a crit doubles the amount.
+- `CombatSimEffectDelay`: 250 ms, presumably the gap between the repeats of a multicast.
+- `BurnDecrementByAsPercentage`: 3, presumably the share of Burn lost on each tick.
+- `Sandstorm`: `CountdownStartTime` 20000 and `CountdownDuration` 10000, so the storm starts at 30 s. It then ticks every `BaseTickRate` 250 ms, each tick 10 ms (`TickRateDecrement`) faster down to `TickRateFloor` 150 ms, dealing `BaseDamage` 1 plus `AdditiveScalar` 2 more on each tick.
+- `NumCarpetSocketsUnlockPerLevel`: 2 board sockets per level; a full board has 10.
+
+`level_ups` gives `HealthIncrease` per level: 100, 150, 200, 250, 300, 350, 450, 500, 600 and 700 for levels 1 to 10, then 800 a level up to 30. The starting health of a hero isn't in the data.
+
+## Not in the data
+These rules decide combat but no file holds them. Each is assumed until the owner confirms it:
+- **Burn** ticks every 0.5 s for its value, then decays (by `BurnDecrementByAsPercentage` %, at least 1). Shield absorbs Burn at half rate.
+- **Poison** ticks every 1 s for its value, ignores Shield and doesn't decay.
+- **Regen** heals its value every 1 s.
+- **Heal** also removes some Burn and Poison (5% has been reported).
+- **Shield** absorbs Damage before Health.
+- **Haste** doubles the speed at which a cooldown charges, **Slow** halves it, **Freeze** stops it, and Haste and Slow on one item cancel out. **Charge** advances a cooldown by its amount.
+- **Crit**: each use rolls once against `CritChance`; a crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.
+- **Flying**: which effects Flying items resist, and how.
+- **Enrage**: when Rage reaches `RageMax` the player is Enraged for `EnragedDurationMax` ms.
+- **Lifesteal** heals the attacker by the damage it deals.
+- **Sandstorm damage** ignores Shield, and the fight is lost by whoever reaches 0 Health first; a draw when both do.
+- How long a fight may run if no one dies and the sandstorm is off.
