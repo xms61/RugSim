@@ -20,6 +20,9 @@ Each fact below is marked by where it comes from: **data** (read straight from t
 
 Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPlayerDamage`, `TTargetCardSelf`, ...). The engine dispatches on `$type`.
 
+## The importer
+`npm run import-data` reads `GameData.db` (the default path above, or one passed after `--`) and writes `data/game-data.json`, which git ignores. It keeps items, skills, Monsters, combat encounters, level-up health and the combat constants, drops client-only keys (`VFXConfig`, `TranslationKey`, `InternalDescription`, `MigrationData`, art and audio keys) and abilities whose trigger is run-only, reduces every tooltip, enchantments' included, to its text and type, and prints a line for each row it skips. On 2026-12-01 it wrote 1,453 items, 582 skills, 179 Monsters and 178 combat encounters (about 16 MB) and skipped 21 Monster Items (17 with no card, mostly in test templates, and 4 that overlap or run past socket 9) and 6 combat encounters whose Monster isn't in the data. The transform is `src/data/gameData.ts`; its tests use hand-written fixtures.
+
 ## Cards: items and skills
 `cards` holds every card kind; the simulator needs `TCardItem` and `TCardSkill`. Encounters, events and other `TCardEncounter*` cards are run content.
 

@@ -28,7 +28,7 @@ When a rule can be checked, write the check instead of the sentence. The [retro 
 
 ## Stack
 - TypeScript 7 in strict mode, plus `noUncheckedIndexedAccess` and `verbatimModuleSyntax` (`tsconfig.json` for `src/`, `tsconfig.node.json` for `vite.config.ts`). React 19, built and served by Vite 8.
-- Biome 2 lints and formats (`biome.json`): two spaces, single quotes, 120 columns, its recommended rules. It covers `src/` and the root config files only; the template's own `scripts/` keep their existing style and are checked by their tests.
+- Biome 2 lints and formats (`biome.json`): two spaces, single quotes, 120 columns, its recommended rules. It covers `src/`, `tools/` and the root config files only; the template's own `scripts/` keep their existing style and are checked by their tests.
 - Dependencies are pinned to exact versions (`npm install --save-exact`); the lockfile does the rest, and Dependabot proposes updates.
 - Times stay in milliseconds, as the game stores them, until they are shown; `formatSeconds` in `src/engine/time.ts` turns them into `2.0 s`.
 - Domain names in code follow [GLOSSARY.md](GLOSSARY.md): `board`, `build`, `fight`, `enemy`, never `hand` outside the importer.

@@ -1,4 +1,6 @@
 # Dependencies and build output
+# data/ holds the game data import-data writes, never committed (docs/design-docs/game-data-stays-local.md)
+/data/
 node_modules/
 dist/
 build/

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",
+    "import-data": "node tools/import-data.ts",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

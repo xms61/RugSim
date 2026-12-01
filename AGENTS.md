@@ -34,6 +34,7 @@ This file is the map, not the manual: it says which doc to read for which task. 
 | Run locally | `npm run dev` (Vite, http://localhost:5173); `npm run build` for a production build |
 | Lint and format | `npm run lint` checks; `npm run format` fixes (Biome) |
 | Typecheck | `npm run typecheck` |
+| Import the game's data | `npm run import-data` (or `-- <path to GameData.db>`); writes the git-ignored `data/game-data.json` |
 | Tests, all and one file | `npm test`; `npx vitest run src/engine/time.test.ts` |
 
 ## How to work
