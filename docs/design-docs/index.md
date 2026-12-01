@@ -18,4 +18,5 @@ If any is missing, skip the doc; an exec plan's decision log is enough for small
 | :-- | :-- | :-- |
 | [Core beliefs](core-beliefs.md) | draft | How the repo is run so that agents can do most of the work safely |
 | [Game data stays local](game-data-stays-local.md) | draft | The game's data and art are imported from the local install into git-ignored files, never committed |
+| [Combat rules](combat-rules.md) | draft | The rules no game file holds: tick rates, Shield, Haste, Slow, Freeze, crit, Flying, Enrage, draws, each marked owner, researched, data or assumed |
 | [Engine interprets game data](engine-interprets-game-data.md) | draft | The fight engine runs any item from the game's ability JSON instead of hand-written item code, and reports what it can't run |

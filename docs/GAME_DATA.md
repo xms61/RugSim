@@ -37,6 +37,7 @@ Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPl
 | `Abilities` | Map from id to an ability: `Trigger`, `Action`, optional `Prerequisites`, `ActiveIn`, `Priority` |
 | `Auras` | Map from id to an aura: a continuous `Action` with optional `Prerequisites` and `ActiveIn` |
 | `Enchantments` | Map from enchantment name (`Heavy`, `Icy`, `Turbo`, `Shielded`, `Toxic`, `Fiery`, `Mossy`, `Restorative`, `Obsidian`, `Deadly`, `Shiny`, `Radiant`, `Golden`) to the extra `Attributes`, `Abilities`, `Auras`, `Tags` and `HiddenTags` it adds. Its ability and aura ids are `e1`, `e2`. Each item lists the enchantments it can take, and the same name can mean different numbers on different items |
+| `SpawningEligibility` | `Always` (sold in shops; 1,175 items on 2026-12-01), `GuidOnly` (only from Monsters, quests or other items; 182) or `Never` (the game's test and debug cards, such as "[DEBUG] Katana 1"; 96). The importer keeps it as `spawning`, and the Item browser shows `Always` by default and never `Never` |
 | `Localization.Tooltips` | Tooltip lines, each `Active` or `Passive`, with placeholders the UI fills in (below) |
 
 1,033 of the 1,452 items have a `CooldownMax` and fire on their own; the rest are passive (auras and triggered abilities only).
@@ -147,16 +148,16 @@ Durations: `TDeterminantDuration` `UntilEndOfCombat`, `UntilEndOfDay` or `UntilE
 `level_ups` gives `HealthIncrease` per level: 100, 150, 200, 250, 300, 350, 450, 500, 600 and 700 for levels 1 to 10, then 800 a level up to 30. The starting health of a hero isn't in the data.
 
 ## Not in the data
-These rules decide combat but no file holds them. Each is assumed until the owner confirms it:
-- **Burn** ticks every 0.5 s for its value, then decays (by `BurnDecrementByAsPercentage` %, at least 1). Shield absorbs Burn at half rate.
+These rules decide combat but no file holds them. The owner settled most of them on 2026-12-01: the current rules, and which are still assumed, are in [combat rules](design-docs/combat-rules.md), which wins where this list differs. The list below is the survey's first guess:
+- **Burn** ticks every 0.5 s for its value (owner), then decays (by `BurnDecrementByAsPercentage` %, at least 1). ~~Shield absorbs Burn at half rate.~~ Superseded: Shield blocks Burn; the rate is assumed point for point.
 - **Poison** ticks every 1 s for its value, ignores Shield and doesn't decay.
 - **Regen** heals its value every 1 s.
 - **Heal** also removes some Burn and Poison (5% has been reported).
 - **Shield** absorbs Damage before Health.
 - **Haste** doubles the speed at which a cooldown charges, **Slow** halves it, **Freeze** stops it, and Haste and Slow on one item cancel out. **Charge** advances a cooldown by its amount.
-- **Crit**: each use rolls once against `CritChance`; a crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.
+- **Crit**: each use rolls once against `CritChance`. ~~A crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.~~ Superseded: the owner lists Damage, Burn, Poison and Shield.
 - **Flying**: which effects Flying items resist, and how.
 - **Enrage**: when Rage reaches `RageMax` the player is Enraged for `EnragedDurationMax` ms.
 - **Lifesteal** heals the attacker by the damage it deals.
-- **Sandstorm damage** ignores Shield, and the fight is lost by whoever reaches 0 Health first; a draw when both do.
+- ~~**Sandstorm damage** ignores Shield, and the fight is lost by whoever reaches 0 Health first; a draw when both do.~~ Superseded: Shield blocks sandstorm damage, and when both players reach 0 Health the active player wins.
 - How long a fight may run if no one dies and the sandstorm is off.
