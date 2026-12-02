@@ -180,15 +180,15 @@ describe('player attribute change triggers', () => {
   });
 
   it('report attributes the engine does not track, and trigger sources', () => {
-    const rage = card('rage', 0, {}, [{ Trigger: changed(self, 'Rage', 'Gain'), Action: hurt(1) }]);
+    const tempo = card('tempo', 0, {}, [{ Trigger: changed(self, 'Tempo', 'Gain'), Action: hurt(1) }]);
     const sourced = card('sourced', 1, {}, [
       { Trigger: changed(self, 'Health', 'Loss', { $type: 'TTargetCardSelf' }), Action: hurt(1) },
     ]);
     const set = card('set', 2, {}, [
       { Trigger: { ...changed(self, 'Health', 'Loss'), ChangeType: 'Set' }, Action: hurt(1) },
     ]);
-    expect(run([rage, sourced, set], [], 50).unsupported).toEqual([
-      { cardKey: 'rage', ability: '0', reason: 'player attribute Rage is not simulated yet' },
+    expect(run([tempo, sourced, set], [], 50).unsupported).toEqual([
+      { cardKey: 'tempo', ability: '0', reason: 'player attribute Tempo is not simulated yet' },
       { cardKey: 'sourced', ability: '0', reason: 'trigger sources are not simulated yet' },
       { cardKey: 'set', ability: '0', reason: 'change type Set is not simulated yet' },
     ]);

@@ -47,6 +47,10 @@ export interface FightCard {
 export interface Fighter {
   health: number;
   cards: FightCard[];
+  /** Rage needed to Enrage before auras change it: 100 for a hero (owner), a Monster's own `RageMax`. */
+  rageMax?: number;
+  /** How long an Enrage lasts before auras change it, in ms: 5000 unless the data says otherwise (assumed). */
+  enragedDurationMs?: number;
 }
 
 export interface FightConstants {
@@ -80,6 +84,8 @@ export interface SideState {
   burn: number;
   poison: number;
   regen: number;
+  rage: number;
+  enraged: boolean;
 }
 
 /** Damage one side has dealt to the other so far, by source. The sandstorm counts for whoever it hits. */
@@ -133,7 +139,10 @@ export type EventKind =
   | 'burnTick'
   | 'poisonTick'
   | 'regenTick'
-  | 'storm';
+  | 'storm'
+  | 'rage'
+  | 'enrage'
+  | 'enrageEnd';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -183,14 +192,20 @@ const CRITTABLE = new Set([
   'TActionPlayerHeal',
   'TActionPlayerRegenApply',
 ]);
-const PLAYER_ACTIONS = new Set([...CRITTABLE]);
+const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply']);
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
-const TRACKED_PLAYER_CHANGES = new Set(['Health', 'Shield', 'Burn', 'Poison']);
+const TRACKED_PLAYER_CHANGES = new Set(['Health', 'Shield', 'Burn', 'Poison', 'Rage']);
+const ENRAGED = 'TTriggerOnPlayerEnraged';
+const ENRAGE_ENDED = 'TTriggerOnPlayerEnrageEnded';
+/** Player attributes that auras set before the Fight starts. */
+const PLAYER_AURA_ATTRIBUTES = new Set(['HealthMax', 'RageMax', 'EnragedDurationMax']);
+const HERO_RAGE_MAX = 100;
+const ENRAGED_DURATION_MS = 5000;
 const TRIGGER_CAP_PER_STEP = 200;
 /** The trigger that fires when a card performs each action. */
 const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
@@ -207,6 +222,8 @@ const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
 };
 const CARD_PERFORMED = new Set(['Slow', 'Haste', 'Freeze', 'Charge'].map((k) => `TTriggerOnCardPerformed${k}`));
 const TRIGGERS = new Set([
+  ENRAGED,
+  ENRAGE_ENDED,
   'TTriggerOnCardFired',
   'TTriggerOnItemUsed',
   'TTriggerOnCardCritted',
@@ -291,6 +308,12 @@ interface Player {
   regen: number;
   burn: Stack;
   poison: Stack;
+  rage: number;
+  rageMax: number;
+  enragedDurationMax: number;
+  enraged: boolean;
+  /** When the current Enrage ends. */
+  enragedUntil: number;
 }
 
 /** mulberry32: small, fast and seedable, so a Fight replays exactly. */
@@ -321,6 +344,10 @@ function triggerProblem(trigger: unknown): string | null {
   if (type === 'TTriggerOr') {
     const inner = Array.isArray(t.Triggers) ? t.Triggers : [];
     return inner.length === 0 ? 'an empty or-trigger is not simulated yet' : firstProblem(...inner.map(triggerProblem));
+  }
+  if (type === ENRAGED || type === ENRAGE_ENDED) {
+    if (t.Source != null) return 'trigger sources are not simulated yet';
+    return targetProblem(t.Subject, false);
   }
   if (type === PLAYER_CHANGED) {
     if (t.Source != null) return 'trigger sources are not simulated yet';
@@ -406,7 +433,7 @@ function auraProblem(aura: Json): string | null {
       return `aura operation ${String(action.Operation)} is not simulated yet`;
     if (target?.$type === 'TTargetCardRandom') return 'random aura targets are not simulated yet';
   } else if (type === 'TAuraActionPlayerModifyAttribute') {
-    if (action.AttributeType !== 'HealthMax')
+    if (!PLAYER_AURA_ATTRIBUTES.has(String(action.AttributeType)))
       return `player aura on ${String(action.AttributeType)} is not simulated yet`;
     if (!OPERATIONS.has(String(action.Operation)))
       return `aura operation ${String(action.Operation)} is not simulated yet`;
@@ -466,8 +493,8 @@ export function simulateFight(input: FightInput): FightResult {
   const rng = random(input.seed);
   const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player');
   const players: Record<Side, Player> = {
-    player: newPlayer(input.player.health),
-    enemy: newPlayer(input.enemy.health),
+    player: newPlayer(input.player),
+    enemy: newPlayer(input.enemy),
   };
   const dealt: Record<Side, Dealt> = { player: emptyDealt(), enemy: emptyDealt() };
   const byCard: Record<string, CardStats> = {};
@@ -631,23 +658,33 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   applyAuras();
-  // Max Health from player auras is settled once, before the Fight starts: adds first, then multiplies (assumed).
-  const healthAdds: Record<Side, number> = { player: 0, enemy: 0 };
-  const healthMultiplies: Record<Side, number> = { player: 1, enemy: 1 };
+  // Max Health, Rage needed and Enrage length from player auras are settled once, before the Fight starts: adds
+  // first, then multiplies (assumed).
+  const adds: Record<Side, Record<string, number>> = { player: {}, enemy: {} };
+  const multiplies: Record<Side, Record<string, number>> = { player: {}, enemy: {} };
   for (const aura of playerAuras) {
     const scope = scopeOf(aura.source);
     if (!prerequisitesHold(aura.prerequisites, scope)) continue;
     const value = resolveValue(aura.action.Value, scope) ?? 0;
+    const attribute = String(aura.action.AttributeType);
     for (const side of pickPlayers(aura.action.Target, scope, 'Self')) {
-      if (aura.action.Operation === 'Multiply') healthMultiplies[side] *= value;
-      else healthAdds[side] += aura.action.Operation === 'Subtract' ? -value : value;
+      if (aura.action.Operation === 'Multiply') {
+        multiplies[side][attribute] = (multiplies[side][attribute] ?? 1) * value;
+      } else {
+        const signed = aura.action.Operation === 'Subtract' ? -value : value;
+        adds[side][attribute] = (adds[side][attribute] ?? 0) + signed;
+      }
     }
   }
   for (const side of ['player', 'enemy'] as const) {
     const p = players[side];
-    const next = (p.maxHealth + healthAdds[side]) * healthMultiplies[side];
+    const settled = (attribute: string, start: number) =>
+      (start + (adds[side][attribute] ?? 0)) * (multiplies[side][attribute] ?? 1);
+    const next = settled('HealthMax', p.maxHealth);
     p.health += next - p.maxHealth;
     p.maxHealth = next;
+    p.rageMax = settled('RageMax', p.rageMax);
+    p.enragedDurationMax = Math.max(0, settled('EnragedDurationMax', p.enragedDurationMax));
   }
 
   const snapshots: Snapshot[] = [];
@@ -814,6 +851,8 @@ export function simulateFight(input: FightInput): FightResult {
           scaleStack(stack, stack.total - removed);
           playerChanged(side, attribute, 'Loss', removed, t, source);
         }
+      } else if (type === 'TActionPlayerRageApply') {
+        gainRage(side, amount, t, source);
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
         target.regen += amount;
@@ -863,6 +902,9 @@ export function simulateFight(input: FightInput): FightResult {
     if (trigger.$type !== type) return false;
     if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
     const scope = scopeOf(listener, change?.amount);
+    if (type === ENRAGED || type === ENRAGE_ENDED) {
+      return target?.side !== undefined && pickPlayers(trigger.Subject, scope, 'Self').includes(target.side);
+    }
     if (type === PLAYER_CHANGED) {
       return (
         change !== undefined &&
@@ -929,6 +971,39 @@ export function simulateFight(input: FightInput): FightResult {
     by?: CardState,
   ): void {
     if (amount > 0) emit(PLAYER_CHANGED, null, t, { side }, { attribute, kind, amount, by });
+  }
+
+  /**
+   * Adds Rage; at the Rage needed the player Enrages, which clears Slow and Freeze from their Items (bazaardb, data),
+   * and Rage starts again from 0. Rage gained while Enraged is lost (assumed).
+   */
+  function gainRage(side: Side, amount: number, t: number, by?: CardState): void {
+    const p = players[side];
+    if (amount <= 0 || p.enraged) return;
+    p.rage += amount;
+    events.push({ t, kind: 'rage', by: by?.side ?? side, cardKey: by?.card.key, target: side, amount });
+    playerChanged(side, 'Rage', 'Gain', amount, t, by);
+    if (p.rage < p.rageMax) return;
+    const spent = p.rage;
+    p.rage = 0;
+    p.enraged = true;
+    p.enragedUntil = t + p.enragedDurationMax;
+    for (const state of cards) {
+      if (state.side !== side) continue;
+      state.slowUntil = Math.min(state.slowUntil, t);
+      state.freezeUntil = Math.min(state.freezeUntil, t);
+    }
+    events.push({ t, kind: 'enrage', by: side, target: side, amount: p.enragedDurationMax });
+    playerChanged(side, 'Rage', 'Loss', spent, t);
+    applyAuras();
+    emit(ENRAGED, null, t, { side });
+  }
+
+  function endEnrage(side: Side, t: number): void {
+    players[side].enraged = false;
+    events.push({ t, kind: 'enrageEnd', by: side, target: side, amount: 0 });
+    applyAuras();
+    emit(ENRAGE_ENDED, null, t, { side });
   }
 
   function startedFlying(target: CardState, source: CardState, t: number): void {
@@ -1018,6 +1093,10 @@ export function simulateFight(input: FightInput): FightResult {
     now = t;
     for (const state of cards) {
       if (state.flyingUntil > 0 && state.flyingUntil <= t) stoppedFlying(state, state.side, t);
+    }
+    for (const side of ['player', 'enemy'] as const) {
+      const p = players[side];
+      if (p.enraged && p.enragedUntil <= t) endEnrage(side, t);
     }
     for (const state of cards) {
       if (state.modifiers.some((m) => m.until <= t)) state.modifiers = state.modifiers.filter((m) => m.until > t);
@@ -1124,8 +1203,21 @@ export function simulateFight(input: FightInput): FightResult {
   };
 }
 
-function newPlayer(health: number): Player {
-  return { health, maxHealth: health, shield: 0, regen: 0, burn: emptyStack(), poison: emptyStack() };
+function newPlayer(fighter: Fighter): Player {
+  const { health } = fighter;
+  return {
+    health,
+    maxHealth: health,
+    shield: 0,
+    regen: 0,
+    burn: emptyStack(),
+    poison: emptyStack(),
+    rage: 0,
+    rageMax: fighter.rageMax ?? HERO_RAGE_MAX,
+    enragedDurationMax: fighter.enragedDurationMs ?? ENRAGED_DURATION_MS,
+    enraged: false,
+    enragedUntil: 0,
+  };
 }
 
 function emptyDealt(): Dealt {
@@ -1133,7 +1225,15 @@ function emptyDealt(): Dealt {
 }
 
 function view(p: Player): SideState {
-  return { health: p.health, shield: p.shield, burn: p.burn.total, poison: p.poison.total, regen: p.regen };
+  return {
+    health: p.health,
+    shield: p.shield,
+    burn: p.burn.total,
+    poison: p.poison.total,
+    regen: p.regen,
+    rage: p.rage,
+    enraged: p.enraged,
+  };
 }
 
 function playerView(p: Player): PlayerView {
@@ -1144,5 +1244,9 @@ function playerView(p: Player): PlayerView {
     burn: p.burn.total,
     poison: p.poison.total,
     regen: p.regen,
+    rage: p.rage,
+    rageMax: p.rageMax,
+    enraged: p.enraged ? 1 : 0,
+    enragedDurationMax: p.enragedDurationMax,
   };
 }

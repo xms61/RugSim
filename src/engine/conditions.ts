@@ -28,6 +28,11 @@ export interface PlayerView {
   burn: number;
   poison: number;
   regen: number;
+  rage: number;
+  rageMax: number;
+  /** 1 while Enraged, else 0. */
+  enraged: number;
+  enragedDurationMax: number;
 }
 
 export interface Scope {
@@ -46,6 +51,10 @@ const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
   Burn: 'burn',
   Poison: 'poison',
   HealthRegen: 'regen',
+  Rage: 'rage',
+  RageMax: 'rageMax',
+  Enraged: 'enraged',
+  EnragedDurationMax: 'enragedDurationMax',
 };
 
 /** What an attribute is when a card doesn't list it: one use, no multicast. */
@@ -68,6 +77,7 @@ const READ_ATTRIBUTES = new Set([
   'BurnApplyAmount',
   'PoisonApplyAmount',
   'RegenApplyAmount',
+  'RageApplyAmount',
   'HasteAmount',
   'SlowAmount',
   'FreezeAmount',

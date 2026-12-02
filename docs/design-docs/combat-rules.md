@@ -82,7 +82,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |
 | Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
 | Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
-| "When a player's attribute changes" triggers fire for Health, Shield, Burn and Poison, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, and Burn decaying. Max Health, Rage, Tempo, Gold and Level changes are reported, not simulated | assumed |
+| "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, and Rage spent on Enraging. Max Health, Tempo, Gold and Level changes are reported, not simulated | assumed |
 
 ## Flying
 | Rule | Source |
@@ -97,11 +97,14 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 ## Rage, Enrage and Tempo
 | Rule | Source |
 | :-- | :-- |
-| Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 *(engine: not yet)* | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes) |
+| Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes) |
 | A hero needs 100 Rage to Enrage; Items, Skills and run events can change that, and the Build sets it | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) (100) |
 | A Monster needs its own `RageMax` (50 for most, 100 for 7) and stays Enraged its `EnragedDurationMax` (5 s for all) | data |
 | A hero stays Enraged 5 s unless something changes it | assumed (the Monsters' value) |
 | Becoming Enraged removes Slow and Freeze from your Items; any cooldown reduction while Enraged comes from Skills such as Karnok's Rage (10%) | [bazaardb](https://bazaardb.gg/docs/mechanics), data ("Base Rage Effect") |
+| Rage gained while Enraged is lost, and so is Rage beyond what was needed; Enraging counts as losing the Rage it spent, for "when you lose Rage" triggers | assumed |
+| Auras on `RageMax` and `EnragedDurationMax` apply once, before the Fight starts, like those on max Health: adds first, then multiplies | assumed |
+| An Enrage ends at the start of the step it is due, before that step's cooldowns | assumed |
 | A player gains 1 Tempo about every 1.05 s *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 
 ## Sandstorm and the end of a Fight

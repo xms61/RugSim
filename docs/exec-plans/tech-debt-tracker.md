@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-01
+last-verified: 2026-12-02
 ---
 
 # Tech-debt tracker
@@ -16,3 +16,4 @@ Known shortcuts and gaps, written down when they are taken so they get paid off 
 | 2026-12-01 | Dependencies | `min-release-age` in `.npmrc` needs npm 11.10 or later, and an older npm ignores it without a warning | Requiring that npm version could fail CI on the runner's bundled npm | Check `npm --version` in `npm run verify`, or set `engines.npm` with `engine-strict` once the runner's npm is new enough |
 | 2026-12-01 | Agents | The reviewer subagent is read-only only by its prompt: its `Bash` tool can still write files or run `git commit` | A subagent's `tools` list names tools, not commands | A `PreToolUse` hook in the reviewer's frontmatter that allows only read-only commands and `npm run verify` |
 | 2026-10-14 | CI | The rule that untrusted text is never interpolated into a workflow ([SECURITY.md](../SECURITY.md)) has only review behind it | A scanner is a new dependency and a CI change | Run a GitHub Actions scanner such as zizmor in CI, or a Semgrep or Opengrep rule over `.github/workflows/` |
+| 2026-12-02 | Engine | A Fight's enemy without `rageMax` or `enragedDurationMs` Enrages like a hero (100 Rage, 5 s), not like a Monster (most need 50) | The importer doesn't keep Monsters' `RageMax` and `EnragedDurationMax` yet, and no Fight uses Monsters until milestone 5 | Import both with the Monsters and pass them in `Fighter` when milestone 5 builds Monster Fights |
