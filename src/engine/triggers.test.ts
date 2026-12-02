@@ -119,7 +119,7 @@ describe('triggered abilities', () => {
 
   it('stop and report triggers that keep setting each other off', () => {
     const ping = (key: string, socket: number) =>
-      card(key, socket, { HasteAmount: 100, HasteTargets: 1 }, [
+      card(key, socket, { CooldownMax: 60000, HasteAmount: 100, HasteTargets: 1 }, [
         {
           Trigger: { $type: 'TTriggerOnCardPerformedHaste', Subject: { ...myOthers }, Target: null },
           Action: {
@@ -249,7 +249,7 @@ describe('performed triggers', () => {
       },
     ]);
     const whenHasted = (key: string, socket: number) =>
-      card(key, socket, {}, [
+      card(key, socket, { CooldownMax: 60000 }, [
         { Trigger: { $type: 'TTriggerOnCardPerformedHaste', Subject: myBoard, Target: selfCard }, Action: hurt(1) },
       ]);
     const result = run([hasteRight, whenHasted('hasted', 1), whenHasted('bystander', 2)], 1000);
@@ -295,8 +295,11 @@ describe('ability order and limits', () => {
       enemy: {
         health: 1000,
         cards: [
-          card('wall', 0, { CooldownMax: 500, ShieldApplyAmount: 10 }, [
-            { Trigger: fired, Action: { $type: 'TActionPlayerShieldApply' } },
+          card('wall', 0, { ShieldApplyAmount: 80 }, [
+            {
+              Trigger: { $type: 'TTriggerOnFightStarted', CombatType: null },
+              Action: { $type: 'TActionPlayerShieldApply' },
+            },
           ]),
         ],
       },

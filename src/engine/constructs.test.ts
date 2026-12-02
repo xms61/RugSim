@@ -80,7 +80,7 @@ const plusFive = (target: unknown, extra: Record<string, unknown> = {}) => ({
 });
 
 const run = (cards: FightCard[], health = 1000) =>
-  simulateFight({ player: { health, cards }, enemy: { health: 1000, cards: [] }, constants, seed: 1, maxMs: 50 });
+  simulateFight({ player: { health, cards }, enemy: { health: 1000, cards: [] }, constants, seed: 1, maxMs: 1000 });
 
 /** The cards the +5 Damage spotlight reached. */
 function lit(condition: unknown): string[] {
@@ -242,7 +242,7 @@ describe('prerequisites', () => {
       card(key, {
         socket,
         tags: ['Weapon'],
-        attributes: { CooldownMax: 50, DamageAmount: 10 },
+        attributes: { CooldownMax: 1000, DamageAmount: 10 },
         abilities: { '0': { ...damage['0'], Prerequisites: [twoWeapons] } },
         abilityIds: ['0'],
       });
@@ -255,7 +255,7 @@ describe('sections', () => {
   const charger = (sectionName: string) =>
     card('charger', {
       socket: 1,
-      attributes: { CooldownMax: 50, ChargeAmount: 1000, ChargeTargets: 5 },
+      attributes: { CooldownMax: 1000, ChargeAmount: 1000, ChargeTargets: 5 },
       abilities: {
         '0': {
           Id: '0',
@@ -275,7 +275,7 @@ describe('sections', () => {
       enemy: { health: 1000, cards: [] },
       constants,
       seed: 1,
-      maxMs: 50,
+      maxMs: 1000,
     });
     expect(
       result.events
@@ -288,7 +288,7 @@ describe('sections', () => {
       enemy: { health: 1000, cards: [] },
       constants,
       seed: 1,
-      maxMs: 50,
+      maxMs: 1000,
     });
     expect(stash.events.filter((e) => e.kind === 'charge')).toEqual([]);
   });
@@ -381,9 +381,9 @@ describe('aura edge cases', () => {
     expect(run([heart], 100).final.player.health).toBe(400);
   });
 
-  it('counts an Item as able to crit from any of its abilities, even one not simulated yet', () => {
+  it('counts an Item with a cooldown as able to crit from any of its abilities, even one not simulated yet', () => {
     const odd = card('odd', {
-      attributes: { DamageAmount: 10 },
+      attributes: { CooldownMax: 60000, DamageAmount: 10 },
       abilities: {
         '0': {
           Id: '0',

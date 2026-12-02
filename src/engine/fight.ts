@@ -168,13 +168,22 @@ const SNAPSHOT_MS = 250;
 const BURN_TICK_MS = 500;
 const SECOND_MS = 1000;
 const AURA_PASSES = 8;
+/** No cooldown goes below 1 s, whatever reduces it (bazaardb). */
+const COOLDOWN_FLOOR_MS = 1000;
+/** Each point of Shield absorbs this much Burn (bazaardb, owner). */
+const BURN_PER_SHIELD = 2;
+/** A Heal removes this share of its amount from Burn and from Poison, at least 1 (bazaardb). */
+const HEAL_CLEANSE_PERCENT = 5;
+/** The effects a crit multiplies (bazaardb, owner). */
 const CRITTABLE = new Set([
   'TActionPlayerDamage',
   'TActionPlayerBurnApply',
   'TActionPlayerPoisonApply',
   'TActionPlayerShieldApply',
+  'TActionPlayerHeal',
+  'TActionPlayerRegenApply',
 ]);
-const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerHeal', 'TActionPlayerRegenApply']);
+const PLAYER_ACTIONS = new Set([...CRITTABLE]);
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
@@ -439,13 +448,16 @@ function sameAttributes(a: Record<string, number>, b: Record<string, number>): b
   return true;
 }
 
-/** An Item's cooldown after its reductions: flat first, then percent (assumed). */
+/** An Item's cooldown after its reductions: flat first, then percent (assumed), never below 1 s; 0 for none. */
 function cooldownOf(attributes: Readonly<Record<string, number>>): number {
   const max = attributes.CooldownMax ?? 0;
   if (max <= 0) return 0;
   const flat = max - (attributes.FlatCooldownReduction ?? 0);
-  return Math.max(STEP_MS, flat * (1 - (attributes.PercentCooldownReduction ?? 0) / 100));
+  return Math.max(COOLDOWN_FLOOR_MS, flat * (1 - (attributes.PercentCooldownReduction ?? 0) / 100));
 }
+
+/** Only Items with a cooldown can crit (bazaardb). */
+const canCritNow = (attributes: Readonly<Record<string, number>>) => cooldownOf(attributes) > 0;
 
 export function simulateFight(input: FightInput): FightResult {
   const { constants } = input;
@@ -495,9 +507,11 @@ export function simulateFight(input: FightInput): FightResult {
         hiddenTags: card.hiddenTags ?? [],
         templateId: card.templateId ?? card.key,
         enchantment: card.enchantment ?? null,
-        canCrit: card.abilityIds.some((id) =>
-          CRITTABLE.has(String(((card.abilities[id] as Json | undefined)?.Action as Json | undefined)?.$type)),
-        ),
+        canCrit:
+          canCritNow(card.attributes) &&
+          card.abilityIds.some((id) =>
+            CRITTABLE.has(String(((card.abilities[id] as Json | undefined)?.Action as Json | undefined)?.$type)),
+          ),
         attributes: { ...card.attributes },
       };
       const state: CardState = {
@@ -646,15 +660,18 @@ export function simulateFight(input: FightInput): FightResult {
     });
   };
 
-  /** Damage that Shield can absorb; Health may go below 0 until the end of the step. */
-  const hit = (side: Side, amount: number, blockable: boolean, t: number) => {
+  /**
+   * Damage that Shield can absorb, each point of Shield taking `perShield` of it; Health may go below 0 until the end
+   * of the step.
+   */
+  const hit = (side: Side, amount: number, blockable: boolean, t: number, perShield = 1) => {
     const target = players[side];
     let rest = amount;
     if (blockable) {
-      const absorbed = Math.min(target.shield, rest);
-      target.shield -= absorbed;
+      const absorbed = Math.min(target.shield * perShield, rest);
+      target.shield -= absorbed / perShield;
       rest -= absorbed;
-      playerChanged(side, 'Shield', 'Loss', absorbed, t);
+      playerChanged(side, 'Shield', 'Loss', absorbed / perShield, t);
     }
     target.health -= rest;
     playerChanged(side, 'Health', 'Loss', rest, t);
@@ -694,7 +711,12 @@ export function simulateFight(input: FightInput): FightResult {
       const duration = action.Duration as Json | null | undefined;
       const until =
         duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
-      for (const view of pickCards(action.Target, scope, countOf(source, action, scope))) {
+      // Starting a flight never targets an Item already Flying (bazaardb).
+      const grounded =
+        type === 'TActionCardFlyingStart'
+          ? (v: CardView) => !((stateOf.get(v) as CardState).flyingUntil > t)
+          : undefined;
+      for (const view of pickCards(action.Target, scope, countOf(source, action, scope), grounded)) {
         const target = stateOf.get(view) as CardState;
         const airborne = target.flyingUntil > t;
         const takeOff = type === 'TActionCardFlyingStart' || (type === 'TActionCardFlyingToggle' && !airborne);
@@ -729,15 +751,21 @@ export function simulateFight(input: FightInput): FightResult {
             : type === 'TActionCardFreeze'
               ? 'freeze'
               : 'charge';
-      const picked = pickCards(action.Target, scope, countOf(source, action, scope));
+      // Haste and Slow only target Items with a cooldown; Freeze and Charge any (bazaardb).
+      const timed =
+        type === 'TActionCardHaste' || type === 'TActionCardSlow'
+          ? (v: CardView) => cooldownOf(v.attributes) > 0
+          : undefined;
+      const picked = pickCards(action.Target, scope, countOf(source, action, scope), timed);
       for (const view of picked) {
         const target = stateOf.get(view) as CardState;
         // A Flying Item takes Freeze and Slow for half as long (researched), judged when they land (assumed).
         const lasting =
           target.flyingUntil > t && (type === 'TActionCardFreeze' || type === 'TActionCardSlow') ? amount / 2 : amount;
         events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount: lasting });
-        if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t + amount);
-        else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + lasting);
+        // A new Haste or Slow adds to the time left (bazaardb); a new Freeze keeps the later end (assumed).
+        if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t) + amount;
+        else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t) + lasting;
         else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + lasting);
         else target.charge += amount;
         emit(PERFORMED_TRIGGER[type] as string, source, t, { card: target });
@@ -775,6 +803,17 @@ export function simulateFight(input: FightInput): FightResult {
         stats.heal += healed;
         event('heal', healed);
         playerChanged(side, 'Health', 'Gain', healed, t);
+        // A Heal removes Burn and Poison worth 5% of its amount, at least 1 (bazaardb), also at full Health (assumed).
+        const cleanse = amount > 0 ? Math.max(1, Math.floor((amount * HEAL_CLEANSE_PERCENT) / 100)) : 0;
+        for (const [attribute, stack] of [
+          ['Burn', target.burn],
+          ['Poison', target.poison],
+        ] as const) {
+          const removed = Math.min(cleanse, stack.total);
+          if (removed <= 0) continue;
+          scaleStack(stack, stack.total - removed);
+          playerChanged(side, attribute, 'Loss', removed, t);
+        }
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
         target.regen += amount;
@@ -852,7 +891,8 @@ export function simulateFight(input: FightInput): FightResult {
         }
         return;
       }
-      const crit = rng() * 100 < (listener.state.view.attributes.CritChance ?? 0);
+      const attributes = listener.state.view.attributes;
+      const crit = canCritNow(attributes) && rng() * 100 < (attributes.CritChance ?? 0);
       if (crit) (byCard[listener.state.card.key] as CardStats).crits += 1;
       pending.push({ at: t, source: listener.state, ability: listener.ability, crit, change: change?.amount });
       if (crit) emit('TTriggerOnCardCritted', listener.state, t);
@@ -911,8 +951,12 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   const storm = constants.sandstorm;
-  let stormNext = storm.startsAtMs;
+  // The first hit lands in the first step after the storm starts; hits deal the base damage until their gap reaches
+  // its floor, then grow (data constants, curve from bazaardb).
+  let stormNext = storm.startsAtMs + STEP_MS;
   let stormTicks = 0;
+  const flatStormHits =
+    storm.tickDecrementMs > 0 ? Math.ceil((storm.baseTickMs - storm.tickFloorMs) / storm.tickDecrementMs) : 0;
 
   emit('TTriggerOnFightStarted', null, 0);
   settle(0);
@@ -937,7 +981,9 @@ export function simulateFight(input: FightInput): FightResult {
       if (cooldown <= 0) continue;
       const from = t - STEP_MS;
       const frozen = from < state.freezeUntil;
-      const rate = frozen ? 0 : (from < state.hasteUntil ? 2 : 1) * (from < state.slowUntil ? 0.5 : 1);
+      const speed = frozen ? 0 : (from < state.hasteUntil ? 2 : 1) * (from < state.slowUntil ? 0.5 : 1);
+      // Haste never takes an Item below the 1 s floor: a Hasted 1.5 s Item fires every 1 s (bazaardb).
+      const rate = speed > 1 ? Math.min(speed, cooldown / COOLDOWN_FLOOR_MS) : speed;
       state.charge += STEP_MS * rate;
       if (!frozen && state.charge >= cooldown) {
         state.charge -= cooldown;
@@ -952,7 +998,7 @@ export function simulateFight(input: FightInput): FightResult {
       const by = other(side);
       if (t % BURN_TICK_MS === 0 && p.burn.total > 0) {
         const amount = p.burn.total;
-        hit(side, amount, true, t);
+        hit(side, amount, true, t, BURN_PER_SHIELD);
         events.push({ t, kind: 'burnTick', by, target: side, amount });
         credit(p.burn, amount, (source, share) => {
           const stats = byCard[source];
@@ -960,7 +1006,7 @@ export function simulateFight(input: FightInput): FightResult {
           stats.burn += share;
           dealt[stats.side].burn += share;
         });
-        const decay = Math.max(1, Math.round((amount * constants.burnDecrementPercent) / 100));
+        const decay = Math.max(1, Math.floor((amount * constants.burnDecrementPercent) / 100));
         scaleStack(p.burn, Math.max(0, amount - decay));
         playerChanged(side, 'Burn', 'Loss', Math.min(decay, amount), t);
       }
@@ -986,7 +1032,10 @@ export function simulateFight(input: FightInput): FightResult {
     }
     // 4. The sandstorm, whose ticks fall between steps, hits both players.
     while (stormNext <= t) {
-      const damage = storm.baseDamage + storm.damageIncrement * stormTicks;
+      const damage =
+        stormTicks < flatStormHits
+          ? storm.baseDamage
+          : storm.baseDamage + storm.damageIncrement * (stormTicks - flatStormHits + 1);
       for (const side of ['player', 'enemy'] as const) {
         hit(side, damage, true, t);
         dealt[other(side)].storm += damage;

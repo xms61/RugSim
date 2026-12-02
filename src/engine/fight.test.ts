@@ -105,7 +105,7 @@ describe('simulateFight', () => {
     const haster = card(
       'haster',
       1,
-      { CooldownMax: 100, HasteAmount: 8000, HasteTargets: 1 },
+      { CooldownMax: 1000, HasteAmount: 8000, HasteTargets: 1 },
       {
         '0': {
           $type: 'TActionCardHaste',
@@ -122,9 +122,9 @@ describe('simulateFight', () => {
       },
     );
     const run = (player: FightCard[], enemy: FightCard[] = []) =>
-      simulateFight({ player: dummy(1000, player), enemy: dummy(1000, enemy), constants, seed: 1, maxMs: 8100 });
+      simulateFight({ player: dummy(1000, player), enemy: dummy(1000, enemy), constants, seed: 1, maxMs: 9000 });
     expect(run([hasted]).byCard.hasted?.uses).toBe(1);
-    // Hasted from 0.1 s on, the 8 s Item fires at 4.05 s and 8.05 s instead of 8 s.
+    // Hasted from 1 s on (no cooldown is shorter), the 8 s Item fires at 4.5 s and 8.5 s instead of 8 s.
     expect(run([hasted, haster]).byCard.hasted?.uses).toBe(2);
     // Frozen 2 s of every second from 1 s on: it never fills.
     expect(run([hasted], [freezer]).byCard.hasted?.uses).toBe(0);
@@ -141,9 +141,9 @@ describe('simulateFight', () => {
 
   it('starts the sandstorm at 30 s and speeds it up, hitting both players', () => {
     const result = simulateFight({ player: dummy(1000), enemy: dummy(1000), constants, seed: 1, maxMs: 31000 });
-    // Ticks at 30.00, 30.25, 30.49, 30.72, 30.94 s: 1 + 3 + 5 + 7 + 9 damage to each player.
-    expect(result.final.player.health).toBe(975);
-    expect(result.final.enemy.health).toBe(975);
+    // Hits at 30.05, 30.30, 30.54, 30.77 and 30.99 s, each landing in its step and dealing 1 to each player.
+    expect(result.final.player.health).toBe(995);
+    expect(result.final.enemy.health).toBe(995);
   });
 
   it('gives a draw to the active player, and ends with no winner at 90 s', () => {
@@ -207,7 +207,7 @@ describe('simulateFight, more rules', () => {
       { '0': { $type: 'TActionPlayerDamage', Target: opponent } },
     );
   const effect = (key: string, socket: number, type: string, amount: string, target: unknown) =>
-    card(key, socket, { CooldownMax: 50, [amount]: 90000 }, { '0': { $type: type, Target: target } });
+    card(key, socket, { CooldownMax: 1000, [amount]: 90000 }, { '0': { $type: type, Target: target } });
   const left = { $type: 'TTargetCardPositional', Origin: 'Self', TargetMode: 'LeftCard' };
   const uses = (cards: FightCard[], maxMs: number, key: string) =>
     simulateFight({ player: dummy(1000, cards), enemy: dummy(1000), constants, seed: 1, maxMs }).events.filter(
@@ -227,7 +227,8 @@ describe('simulateFight, more rules', () => {
 
   it('halves cooldown speed while Slowed, and Haste with Slow cancel out', () => {
     const slow = effect('slow', 1, 'TActionCardSlow', 'SlowAmount', left);
-    expect(uses([eight('a', 0), slow], 17000, 'a').map((e) => e.t)).toEqual([15950]);
+    // Slowed from 1 s on, the 8 s Item charges 1 s, then 7 s at half speed: it fires at 15 s.
+    expect(uses([eight('a', 0), slow], 17000, 'a').map((e) => e.t)).toEqual([15000]);
     const haste = effect('haste', 2, 'TActionCardHaste', 'HasteAmount', {
       $type: 'TTargetCardPositional',
       Origin: 'Self',
@@ -286,13 +287,14 @@ describe('simulateFight, more rules', () => {
       enemy: dummy(1000),
       constants,
       seed: 1,
-      maxMs: 4100,
+      maxMs: 4600,
     });
+    // Hasted from 1 s on, both 8 s neighbours fire at 4.5 s.
     expect([both.byCard.a?.uses, both.byCard.b?.uses]).toEqual([1, 1]);
     const freezeAll = card(
       'ice',
       0,
-      { CooldownMax: 50, FreezeAmount: 90000 },
+      { CooldownMax: 1000, FreezeAmount: 90000 },
       {
         '0': { $type: 'TActionCardFreeze', Target: { $type: 'TTargetCardSection', TargetSection: 'OpponentHand' } },
       },

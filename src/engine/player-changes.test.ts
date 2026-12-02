@@ -125,8 +125,8 @@ describe('player attribute change triggers', () => {
       { Trigger: started, Action: { $type: 'TActionPlayerShieldApply', Target: self } },
     ]);
     const brace = echo('brace', 1, self, 'Shield', 'Loss');
-    // The sandstorm's first tick, at 30 s, deals 1, which the Shield absorbs.
-    expect(run([wall, brace], [], 30000).byCard.brace?.damage).toBe(1);
+    // The sandstorm's first hit, at 30.05 s, deals 1, which the Shield absorbs.
+    expect(run([wall, brace], [], 30050).byCard.brace?.damage).toBe(1);
   });
 
   it('fire for Burn gained and for Burn decaying', () => {

@@ -158,13 +158,13 @@ For the simulator these become Build settings rather than simulated events: the 
 
 ## Not in the data
 These rules decide combat but no file holds them. The current rules, where each comes from and which the engine doesn't follow yet are in [combat rules](design-docs/combat-rules.md), which wins where this list differs: the owner settled most on 2026-12-01, and bazaardb.gg's mechanics page (patch 20.3) settled more on 2026-12-02. The list below is the survey's first guess, kept for history:
-- **Burn** ticks every 0.5 s for its value (owner), then decays (by `BurnDecrementByAsPercentage` %, at least 1). ~~Shield absorbs Burn at half rate.~~ Superseded: Shield blocks Burn; the rate is assumed point for point.
+- **Burn** ticks every 0.5 s for its value (owner), then decays (by `BurnDecrementByAsPercentage` %, at least 1). ~~Shield absorbs Burn at half rate.~~ Superseded: Shield blocks Burn, each point absorbing 2 Burn (bazaardb.gg, owner 2026-12-02), as first guessed.
 - **Poison** ticks every 1 s for its value, ignores Shield and doesn't decay.
 - **Regen** heals its value every 1 s.
 - **Heal** also removes some Burn and Poison (5% has been reported).
 - **Shield** absorbs Damage before Health.
 - **Haste** doubles the speed at which a cooldown charges, **Slow** halves it, **Freeze** stops it, and Haste and Slow on one item cancel out. **Charge** advances a cooldown by its amount.
-- **Crit**: each use rolls once against `CritChance`. ~~A crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.~~ Superseded: the owner lists Damage, Burn, Poison and Shield.
+- **Crit**: each use rolls once against `CritChance`. ~~A crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.~~ The owner first listed Damage, Burn, Poison and Shield, then chose bazaardb.gg's full list on 2026-12-02.
 - **Flying**: which effects Flying items resist, and how.
 - **Enrage**: when Rage reaches `RageMax` the player is Enraged for `EnragedDurationMax` ms.
 - **Lifesteal** heals the attacker by the damage it deals.

@@ -290,11 +290,20 @@ export function pickPlayers(target: unknown, scope: Scope, fallback: 'Self' | 'O
   return t?.Conditions ? sides.filter((side) => playerMatches(t.Conditions, scope.players[side], scope)) : sides;
 }
 
-/** The cards a card target picks; `count` limits a random pick. Stash sections count as the Board in a Fight. */
-export function pickCards(target: unknown, scope: Scope, count = 1): CardView[] {
+/**
+ * The cards a card target picks; `count` limits a random pick, and `eligible` drops cards the action can't affect
+ * before a random pick is drawn. Stash sections count as the Board in a Fight.
+ */
+export function pickCards(
+  target: unknown,
+  scope: Scope,
+  count = 1,
+  eligible?: (card: CardView) => boolean,
+): CardView[] {
   const t = (target ?? { $type: 'TTargetCardSelf' }) as Json;
   const source = scope.source;
-  const keep = (cards: CardView[]) => cards.filter((card) => matches(t.Conditions, card, scope));
+  const keep = (cards: CardView[]) =>
+    cards.filter((card) => (eligible === undefined || eligible(card)) && matches(t.Conditions, card, scope));
   const kind = String(t.$type);
   if (kind === 'TTargetCardSelf') return keep([source]);
   const mine = scope.cards.filter((c) => c.side === source.side);

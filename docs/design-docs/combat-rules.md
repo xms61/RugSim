@@ -21,15 +21,15 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 ## Cooldowns, Haste, Slow, Freeze and Charge
 | Rule | Source |
 | :-- | :-- |
-| An Item's cooldown is `CooldownMax` minus `FlatCooldownReduction`, then reduced by `PercentCooldownReduction` percent, and never below 1 s *(engine: not yet; it stops at 50 ms)* | data (attributes), [bazaardb](https://bazaardb.gg/docs/mechanics) (the 1 s floor) |
-| Haste makes an Item's cooldown charge twice as fast while it lasts: an 8 s Item fires every 4 s while Hasted. A Hasted Item already at the 1 s floor charges no faster | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| An Item's cooldown is `CooldownMax` minus `FlatCooldownReduction`, then reduced by `PercentCooldownReduction` percent, and never below 1 s | data (attributes), [bazaardb](https://bazaardb.gg/docs/mechanics) (the 1 s floor) |
+| Haste makes an Item's cooldown charge twice as fast while it lasts: an 8 s Item fires every 4 s while Hasted. Haste never takes an Item below the 1 s floor: a Hasted 1 s Item charges no faster, and a Hasted 1.5 s Item fires every 1 s | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Slow makes an Item's cooldown charge half as fast while it lasts | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Freeze stops an Item's cooldown while it lasts | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Haste and Slow on one Item at once multiply, so they cancel out | assumed |
-| A new Haste or Slow on an Item that already has one adds its time to what is left *(engine: not yet; it keeps the later end)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A new Haste or Slow on an Item that already has one adds its time to what is left | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | A new Freeze on a Frozen Item lasts until whichever ends later | assumed |
 | A Slow keeps running out while its Item is Frozen | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| Haste and Slow only target Items with a cooldown; Freeze can target any Item *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Haste and Slow only target Items with a cooldown; Freeze can target any Item; a random pick only draws from Items it can affect | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Charge advances an Item's cooldown by its amount, also on a Frozen Item, which fires once the Freeze ends; Haste doesn't multiply Charge | [bazaardb](https://bazaardb.gg/docs/mechanics) (Frozen, Haste), assumed (when it fires) |
 | Charge beyond what the cooldown needs carries into the next charge | assumed |
 
@@ -45,8 +45,8 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 ## Crits
 | Rule | Source |
 | :-- | :-- |
-| A crit multiplies Damage, Heal, Shield, Regen, Burn and Poison by `CritPercentMultiplier` (200%, so double) *(engine: not yet for Heal and Regen)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics), data (200%) |
-| Only Items with a cooldown can crit *(engine: not yet)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A crit multiplies Damage, Heal, Shield, Regen, Burn and Poison by `CritPercentMultiplier` (200%, so double) | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics), data (200%) |
+| Only Items with a cooldown can crit | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Each use, and each Multicast hit, rolls for a crit once, against its `CritChance` | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | A triggered ability on an Item with a cooldown rolls its own crit against that Item's `CritChance` | assumed |
 | An Item "can crit" (`TCardConditionalCanCrit`) when it has a cooldown and one of its abilities deals Damage, Heal, Shield, Regen, Burn or Poison | assumed |
@@ -55,12 +55,14 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Rule | Source |
 | :-- | :-- |
 | Shield absorbs Damage and sandstorm damage before Health, point for point | owner |
-| Each point of Shield absorbs 2 Burn damage *(engine: not yet; it absorbs 1)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Each point of Shield absorbs 2 Burn damage | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Burn takes half a point of Shield per point it absorbs, so Shield can be left with a half point | assumed |
 | Poison ignores Shield | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| Burn deals its value every 0.5 s, then drops by 3% (`BurnDecrementByAsPercentage`) of itself, rounded down, at least 1 *(engine: not yet; it rounds to nearest)* | owner (interval), data (3%), [bazaardb](https://bazaardb.gg/docs/mechanics) (rounding) |
+| Burn deals its value every 0.5 s, then drops by 3% (`BurnDecrementByAsPercentage`) of itself, rounded down, at least 1 | owner (interval), data (3%), [bazaardb](https://bazaardb.gg/docs/mechanics) (rounding) |
 | Poison deals its value every 1 s and doesn't decay | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Regen heals its value every 1 s | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| A Heal also removes Burn and Poison equal to 5% of the amount healed, at least 1 *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A Heal also removes Burn and Poison equal to 5% of the amount healed, at least 1 | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| That 5% is of the Heal's amount, rounded down, so a Heal at full Health still removes Burn and Poison | assumed |
 | "When you Heal" triggers react only to Heals, not to Regen ticks or Lifesteal | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Gaining max Health in a Fight raises current Health by the same amount; an aura raising max Health applies before the Fight starts | [bazaardb](https://bazaardb.gg/docs/mechanics), assumed (auras) |
 | Lifesteal heals the attacker by the damage it deals | assumed |
@@ -85,7 +87,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | :-- | :-- |
 | A Flying Item takes Freeze and Slow for half as long | [bazaardb](https://bazaardb.gg/docs/mechanics), researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)) |
 | Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`); no shop Item starts the Fight Flying | data |
-| Effects that start a flight don't target Items already Flying *(engine: not yet; it refreshes the flight)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Effects that start a flight don't target Items already Flying | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | A flight lasts until something stops it, or for its `DurationInMs`; toggling stops a Flying Item and starts a grounded one | assumed |
 | "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
 | Whether a Freeze or Slow is halved is decided when it lands: an Item that takes off while Frozen keeps the full Freeze, and one that lands mid-Freeze keeps the halved one | assumed |
@@ -103,7 +105,8 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 ## Sandstorm and the end of a Fight
 | Rule | Source |
 | :-- | :-- |
-| The sandstorm's first hit lands in the first step after 30 s (30.05 s). It hits both players every 250 ms, each gap 10 ms shorter down to 150 ms. Each hit deals 1 until the gap reaches its floor (the first 10 hits), then 2 more than the hit before (3, 5, 7, ...) *(engine: not yet; it ramps from the first hit and starts at 30 s)* | data (the constants), [bazaardb](https://bazaardb.gg/docs/mechanics) (this curve reproduces its damage table exactly) |
+| The sandstorm's first hit lands in the first step after 30 s (30.05 s). It hits both players every 250 ms, each gap 10 ms shorter down to 150 ms. Each hit deals 1 until the gap reaches its floor (the first 10 hits), then 2 more than the hit before (3, 5, 7, ...) | data (the constants), [bazaardb](https://bazaardb.gg/docs/mechanics) (this curve reproduces its damage table exactly) |
+| Each sandstorm hit lands in the 50 ms step it falls in (the hit due at 30.99 s lands at 31.00 s) | assumed |
 | A Fight ends when a player reaches 0 Health; when both do at once, the active player (the user's Build) wins | owner |
 | A Fight still running at 90 s ends there, with no winner | assumed (matches the 90 s timeline the owner chose) |
 
