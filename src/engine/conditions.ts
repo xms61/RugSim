@@ -51,7 +51,8 @@ export const ATTRIBUTE_DEFAULTS: Readonly<Record<string, number>> = { Multicast:
 
 /**
  * The card attributes the engine reads. An aura, condition or value on any other attribute would change nothing or
- * read a state the engine keeps elsewhere (Haste, Freeze) or doesn't model (Flying, Heated, ammo), so it is reported.
+ * read a state the engine keeps elsewhere (Haste, Freeze) or doesn't model (Heated, Chilled, ammo), so it is
+ * reported. `Flying` can be read, but only flight actions change it.
  */
 const READ_ATTRIBUTES = new Set([
   'CooldownMax',

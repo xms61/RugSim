@@ -160,4 +160,99 @@ describe('Flying', () => {
     expect(result.events.filter((e) => e.kind === 'flyingStop').map((e) => e.target)).toEqual(['left']);
     expect(result.finalAttributes.left?.Flying ?? 0).toBe(0);
   });
+
+  it('halves Slow on a Flying Item too', () => {
+    const slowAll = card('slowAll', 0, { CooldownMax: 100000, SlowAmount: 4000, SlowTargets: 1 }, [
+      {
+        Trigger: { $type: 'TTriggerOnFightStarted', CombatType: null },
+        Action: { $type: 'TActionCardSlow', Target: { $type: 'TTargetCardRandom', TargetSection: 'OpponentHand' } },
+      },
+    ]);
+    const grounded = card('grounded', 0, { CooldownMax: 4000, DamageAmount: 1 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+    ]);
+    const bird = card('bird', 0, { CooldownMax: 4000, DamageAmount: 1 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+      {
+        Trigger: { $type: 'TTriggerOnFightStarted', CombatType: null },
+        Action: { $type: 'TActionCardFlyingStart', Target: selfCard },
+      },
+    ]);
+    // Slowed for 4 s it charges 2 s by then and fires at 6 s; Flying, the Slow lasts 2 s and it fires at 5 s.
+    expect(usesOf(run([grounded], 7000, [slowAll]), 'grounded')).toEqual([6000]);
+    expect(usesOf(run([bird], 7000, [slowAll]), 'bird')).toEqual([5000]);
+  });
+
+  it('starts a flight only once, and keeps the longer of two flights', () => {
+    const watcher = card('watcher', 1, {}, [
+      { Trigger: { $type: 'TTriggerOnCardStartedFlying', Subject: myBoard }, Action: hurt(3) },
+    ]);
+    const twice = card('twice', 0, { CooldownMax: 1000 }, [
+      { Trigger: fired, Action: { $type: 'TActionCardFlyingStart', Target: selfCard } },
+      {
+        Trigger: fired,
+        Action: {
+          $type: 'TActionCardFlyingStart',
+          Duration: { $type: 'TCombatDuration', DurationInMs: 500 },
+          Target: selfCard,
+        },
+      },
+    ]);
+    const result = run([twice, watcher], 1600);
+    expect(result.byCard.watcher?.damage).toBe(3);
+    expect(result.events.filter((e) => e.kind === 'flyingStop')).toEqual([]);
+  });
+
+  it('reports changes and auras on Flying itself, which only flight actions may change', () => {
+    const changer = card('changer', 0, { CooldownMax: 1000 }, [
+      {
+        Trigger: fired,
+        Action: {
+          $type: 'TActionCardModifyAttribute',
+          AttributeType: 'Flying',
+          Operation: 'Add',
+          Value: fixed(1),
+          Target: selfCard,
+        },
+      },
+    ]);
+    const lifter = card(
+      'lifter',
+      1,
+      {},
+      [],
+      [
+        {
+          Action: {
+            $type: 'TAuraActionCardModifyAttribute',
+            AttributeType: 'Flying',
+            Operation: 'Add',
+            Value: fixed(1),
+            Target: selfCard,
+          },
+        },
+      ],
+    );
+    expect(run([changer, lifter], 50).unsupported).toEqual([
+      { cardKey: 'changer', ability: '0', reason: 'changing attribute Flying is not simulated yet' },
+      { cardKey: 'lifter', ability: 'aura 0', reason: 'aura on attribute Flying is not simulated yet' },
+    ]);
+  });
+
+  it('logs the halved duration of a Freeze on a Flying Item', () => {
+    const bird = card('bird', 0, {}, [
+      {
+        Trigger: { $type: 'TTriggerOnFightStarted', CombatType: null },
+        Action: { $type: 'TActionCardFlyingStart', Target: selfCard },
+      },
+    ]);
+    const once = card('once', 0, { CooldownMax: 100000, FreezeAmount: 2000, FreezeTargets: 1 }, [
+      {
+        Trigger: { $type: 'TTriggerOnFightStarted', CombatType: null },
+        Action: { $type: 'TActionCardFreeze', Target: { $type: 'TTargetCardRandom', TargetSection: 'OpponentHand' } },
+      },
+    ]);
+    const freezes = run([bird], 100, [once]).events.filter((e) => e.kind === 'freeze');
+    expect(freezes.map((e) => e.amount)).toEqual([1000]);
+  });
 });

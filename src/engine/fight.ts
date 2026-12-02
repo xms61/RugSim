@@ -333,17 +333,12 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     }
   }
   if (type === MODIFY) {
-    if (!isReadAttribute(action.AttributeType)) {
+    // Flying is the flight state; only flight actions change it.
+    if (!isReadAttribute(action.AttributeType) || action.AttributeType === 'Flying') {
       return `changing attribute ${String(action.AttributeType)} is not simulated yet`;
     }
     if (!OPERATIONS.has(String(action.Operation)))
       return `change operation ${String(action.Operation)} is not simulated yet`;
-    const duration = action.Duration as Json | null | undefined;
-    if (duration && !DURATIONS.has(String(duration.$type)))
-      return `duration ${String(duration.$type)} is not simulated yet`;
-    if (duration?.$type === 'TDeterminantDuration' && !LASTING_DURATIONS.has(String(duration.DurationType))) {
-      return `duration ${String(duration.DurationType)} is not simulated yet`;
-    }
   }
   if (action.Cost != null) return 'action costs are not simulated yet';
   const own = action.Value ?? action.ReferenceValue;
@@ -366,7 +361,7 @@ function auraProblem(aura: Json): string | null {
   const type = String(action.$type);
   const target = action.Target as Json | null | undefined;
   if (type === 'TAuraActionCardModifyAttribute') {
-    if (!isReadAttribute(action.AttributeType))
+    if (!isReadAttribute(action.AttributeType) || action.AttributeType === 'Flying')
       return `aura on attribute ${String(action.AttributeType)} is not simulated yet`;
     if (!OPERATIONS.has(String(action.Operation)))
       return `aura operation ${String(action.Operation)} is not simulated yet`;
@@ -696,10 +691,10 @@ export function simulateFight(input: FightInput): FightResult {
       const picked = pickCards(action.Target, scope, countOf(source, action, scope));
       for (const view of picked) {
         const target = stateOf.get(view) as CardState;
-        events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount });
-        // A Flying Item takes Freeze and Slow for half as long (researched).
+        // A Flying Item takes Freeze and Slow for half as long (researched), judged when they land (assumed).
         const lasting =
           target.flyingUntil > t && (type === 'TActionCardFreeze' || type === 'TActionCardSlow') ? amount / 2 : amount;
+        events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount: lasting });
         if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t + amount);
         else if (type === 'TActionCardSlow') target.slowUntil = Math.max(target.slowUntil, t + lasting);
         else if (type === 'TActionCardFreeze') target.freezeUntil = Math.max(target.freezeUntil, t + lasting);
