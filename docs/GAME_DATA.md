@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-01
+last-verified: 2026-12-02
 ---
 
 # Game data
@@ -24,7 +24,7 @@ Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPl
 `npm run import-data` reads `GameData.db` (the default path above, or one passed after `--`) and writes `data/game-data.json`, which git ignores. It keeps items, skills, Monsters, combat encounters, level-up health and the combat constants, drops client-only keys (`VFXConfig`, `TranslationKey`, `InternalDescription`, `MigrationData`, art and audio keys) and abilities whose trigger is run-only, reduces every tooltip, enchantments' included, to its text and type, and prints a line for each row it skips. On 2026-12-01 it wrote 1,453 items, 582 skills, 179 Monsters and 178 combat encounters (about 16 MB) and skipped 21 Monster Items (17 with no card, mostly in test templates, and 4 that overlap or run past socket 9) and 6 combat encounters whose Monster isn't in the data. The transform is `src/data/gameData.ts`; its tests use hand-written fixtures.
 
 ## Cards: items and skills
-`cards` holds every card kind; the simulator needs `TCardItem` and `TCardSkill`. Encounters, events and other `TCardEncounter*` cards are run content.
+`cards` holds every card kind; the simulator needs `TCardItem` and `TCardSkill`. Encounters, events and other `TCardEncounter*` cards are run content, described under [Run content](#run-content).
 
 | Field | Meaning |
 | :-- | :-- |
@@ -140,15 +140,24 @@ Durations: `TDeterminantDuration` `UntilEndOfCombat`, `UntilEndOfDay` or `UntilE
 ## Combat constants
 `game_modes` holds one row, "Base GameMode". Its combat fields (data, with the meaning inferred):
 - `CritPercentMultiplier`: 200, so a crit doubles the amount.
-- `CombatSimEffectDelay`: 250 ms, presumably the gap between the repeats of a multicast.
+- `CombatSimEffectDelay`: 250 ms, the gap between the hits of a multicast (bazaardb.gg).
 - `BurnDecrementByAsPercentage`: 3, presumably the share of Burn lost on each tick.
-- `Sandstorm`: `CountdownStartTime` 20000 and `CountdownDuration` 10000, so the storm starts at 30 s. It then ticks every `BaseTickRate` 250 ms, each tick 10 ms (`TickRateDecrement`) faster down to `TickRateFloor` 150 ms, dealing `BaseDamage` 1 plus `AdditiveScalar` 2 more on each tick.
+- `Sandstorm`: `CountdownStartTime` 20000 and `CountdownDuration` 10000, so the storm starts at 30 s. It then ticks every `BaseTickRate` 250 ms, each tick 10 ms (`TickRateDecrement`) faster down to `TickRateFloor` 150 ms, dealing `BaseDamage` 1 a hit until the gap reaches its floor (10 hits), then `AdditiveScalar` 2 more on each hit. That curve reproduces bazaardb.gg's sandstorm table exactly (inferred).
 - `NumCarpetSocketsUnlockPerLevel`: 2 board sockets per level; a full board has 10.
 
 `level_ups` gives `HealthIncrease` per level: 100, 150, 200, 250, 300, 350, 450, 500, 600 and 700 for levels 1 to 10, then 800 a level up to 30. The starting health of a hero isn't in the data.
 
+## Run content
+A Fight only sees a Board, Skills and player attributes, but a run changes them in ways the Build has to capture. On 2026-12-02 `cards` also held (data; counts are all rows, of which `Always` spawn in runs):
+- **Events**: 561 `TCardEncounterEvent` (107 `Always`), each offering choices that are 647 `TCardEncounterStep` cards (104 `Always`). A step's abilities say what the choice does. By count: transform an Item (693 abilities), deal or spawn cards (249), gain Experience (53) or Gold (36), raise max Health (`TActionPlayerModifyAttribute` `HealthMax`, 14), permanently change an Item's attribute (`TActionCardModifyAttribute`: `CritChance` 14, `FlatCooldownReduction` 10, `ShieldApplyAmount` 9, `DamageAmount` 9, `HealAmount` 8, `PoisonApplyAmount` 7, `PercentCooldownReduction` 6, `BurnApplyAmount` 6, `RegenApplyAmount` 6), upgrade an Item (22), add tags (24), enchant an Item (17), raise `HealthRegen` (2), and set player counters (`Custom_0` to `Custom_13`) that later cards read. No event changes `RageMax`; Items and Skills do (Hydra Tree: 25 less; Blind Fury: more), as do auras on `EnragedDurationMax` (Shortened Rage, Extended Rage, Rage Extender).
+- **Socket effects**: `TCardSocketEffect` Stove and Cooler, Jules's fields. Each sits on a board socket and has an aura on `TTargetCardOccupying`, the Item in that socket: Stove adds `Heated`, Cooler adds `Chilled`. Seven `TCardMusicNoteSocketEffect` notes (A to G) work the same way: the matching Item in that socket (Weapon, Slow, Shield, Haste, Heal or Regen, Burn, Tempo) gets a percentage cooldown reduction, and gives Tempo when used if the player has the matching Skill tier.
+- **Player effects**: 14 `TCardPlayerEffect` (`GuidOnly`) that every player carries. Most count run events (fights won and lost, weapons bought). "Base Rage Effect" holds the Enrage rule: when you become Enraged, every Board Item's `Slow` and `Freeze` are multiplied by 0. "Base Tempo Gain Cooldown Effect" turns Tempo gain off for players without Tempo cards.
+- **Pedestals**: 41 `TCardEncounterPedestal` (enchant or upgrade an Item).
+
+For the simulator these become Build settings rather than simulated events: the player's level and max Health, Rage needed to Enrage, which socket holds which socket effect, permanent changes to Items' attributes, enchantments, and the counters cards read. The owner asked (2026-12-02) that each kind of run effect can be switched on or off for all of its kind at once.
+
 ## Not in the data
-These rules decide combat but no file holds them. The owner settled most of them on 2026-12-01: the current rules, and which are still assumed, are in [combat rules](design-docs/combat-rules.md), which wins where this list differs. The list below is the survey's first guess:
+These rules decide combat but no file holds them. The current rules, where each comes from and which the engine doesn't follow yet are in [combat rules](design-docs/combat-rules.md), which wins where this list differs: the owner settled most on 2026-12-01, and bazaardb.gg's mechanics page (patch 20.3) settled more on 2026-12-02. The list below is the survey's first guess, kept for history:
 - **Burn** ticks every 0.5 s for its value (owner), then decays (by `BurnDecrementByAsPercentage` %, at least 1). ~~Shield absorbs Burn at half rate.~~ Superseded: Shield blocks Burn; the rate is assumed point for point.
 - **Poison** ticks every 1 s for its value, ignores Shield and doesn't decay.
 - **Regen** heals its value every 1 s.

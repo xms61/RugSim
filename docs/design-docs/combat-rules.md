@@ -5,55 +5,105 @@ last-verified: 2026-12-02
 
 # Combat rules
 
-The fight engine needs rules that no file in the game's data holds ([Not in the data](../GAME_DATA.md#not-in-the-data)). Every number RugSim shows depends on them, so they are written down here, each marked by where it comes from: **owner** (the owner stated it from the game on 2026-12-01), **researched** (community guides, linked; patch-dependent), **data** (read from GameData.db) or **assumed** (no source yet; confirm before relying on it). Changing one changes every result, so a change goes through the owner and updates this doc in the same pull request.
+The fight engine needs rules that no file in the game's data holds ([Not in the data](../GAME_DATA.md#not-in-the-data)). Every number RugSim shows depends on them, so they are written down here, each marked by where it comes from: **owner** (the owner stated it from the game, on the date given or else 2026-12-01), **bazaardb** (bazaardb.gg's [game mechanics page](https://bazaardb.gg/docs/mechanics), patch 20.3, read on 2026-12-02; only rules it marks Canonical, meaning they match the game's files or fights its tracker recorded), **researched** (other community guides, linked; patch-dependent), **data** (read from GameData.db) or **assumed** (no source yet; confirm before relying on it). Changing one changes every result, so a change goes through the owner and updates this doc in the same pull request. Where the owner and bazaardb first disagreed (what crits, how Shield takes Burn), the owner chose bazaardb's rule on 2026-12-02.
 
-## Rules
+Rules marked *(engine: not yet)* are settled but the engine doesn't follow them yet; the [exec plan](../exec-plans/active/2026-12-01-combat-simulator.md) tracks them.
+
+## Time
 | Rule | Source |
 | :-- | :-- |
-| Poison deals its value to its target every 1 s | owner |
-| Burn deals its value to its target every 0.5 s (twice a second) | owner |
-| Burn then decays by `BurnDecrementByAsPercentage` (3%) of itself, at least 1, per tick | data (value), assumed (that it applies per tick) |
-| Shield absorbs Damage, Burn and sandstorm damage before Health; Poison ignores Shield | owner |
-| Shield absorbs Burn point for point (not at half rate) | assumed |
-| Haste makes an Item's cooldown charge twice as fast while it lasts: an 8 s Item fires every 4 s while Hasted | owner |
-| Slow makes an Item's cooldown charge half as fast while it lasts | owner |
-| Freeze stops an Item's cooldown while it lasts | owner |
-| Haste and Slow on one Item at once multiply, so they cancel out | assumed |
-| A new Haste, Slow or Freeze on an Item that already has one lasts until whichever ends later; they don't add up | assumed |
-| Charge on a Frozen Item still advances its cooldown, and the Item fires once the Freeze ends | assumed |
-| A multicast use repeats its effects `CombatSimEffectDelay` (250 ms) apart, and one crit roll covers every repeat | data (the delay), assumed (how it is used) |
+| A Fight runs in steps of 50 ms (20 a second) | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Every effect has an internal cooldown of 0.25 s: when the same effect is set off again sooner, the extra ones queue and go off one at a time, 0.25 s apart. Effects that only change an Item's attributes ("gains +10 Damage") are exempt when different Items set them off *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Within one moment, cooldowns fire first, then their effects, then Burn, Poison and Regen ticks, then the sandstorm; a player is checked for 0 Health only after all of them, so Regen or a Heal can save a player that same moment, while a Shield can't undo Health already lost | assumed |
+| Abilities set off by a Burn, Poison or Regen tick or by the sandstorm resolve in the same moment, before anyone is checked for 0 Health | assumed |
 | Burn ticks on the Fight's clock (every 0.5 s from the start), not from when it was applied; Poison and Regen tick on whole seconds | assumed |
-| Within one moment, cooldowns fire first, then their effects, then Burn, Poison and Regen ticks, then the sandstorm; a player is checked for 0 Health only after all of them, so Regen can save a player Poison took to 0 that same moment | assumed |
-| Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
-| Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |
-| An Item's cooldown is `CooldownMax` minus `FlatCooldownReduction`, then reduced by `PercentCooldownReduction` percent; it never drops below one 50 ms step | assumed |
-| An aura raising max Health applies once, before the Fight starts, and raises current Health by the same amount | assumed |
-| An Item "can crit" (`TCardConditionalCanCrit`) when one of its abilities deals Damage, Burn, Poison or Shield, the effects a crit multiplies | assumed |
-| Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
+
+## Cooldowns, Haste, Slow, Freeze and Charge
+| Rule | Source |
+| :-- | :-- |
+| An Item's cooldown is `CooldownMax` minus `FlatCooldownReduction`, then reduced by `PercentCooldownReduction` percent, and never below 1 s *(engine: not yet; it stops at 50 ms)* | data (attributes), [bazaardb](https://bazaardb.gg/docs/mechanics) (the 1 s floor) |
+| Haste makes an Item's cooldown charge twice as fast while it lasts: an 8 s Item fires every 4 s while Hasted. A Hasted Item already at the 1 s floor charges no faster | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Slow makes an Item's cooldown charge half as fast while it lasts | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Freeze stops an Item's cooldown while it lasts | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Haste and Slow on one Item at once multiply, so they cancel out | assumed |
+| A new Haste or Slow on an Item that already has one adds its time to what is left *(engine: not yet; it keeps the later end)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A new Freeze on a Frozen Item lasts until whichever ends later | assumed |
+| A Slow keeps running out while its Item is Frozen | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Haste and Slow only target Items with a cooldown; Freeze can target any Item *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Charge advances an Item's cooldown by its amount, also on a Frozen Item, which fires once the Freeze ends; Haste doesn't multiply Charge | [bazaardb](https://bazaardb.gg/docs/mechanics) (Frozen, Haste), assumed (when it fires) |
+| Charge beyond what the cooldown needs carries into the next charge | assumed |
+
+## Uses, Multicast and Ammo
+| Rule | Source |
+| :-- | :-- |
+| Only an Item with a cooldown is ever used, and only its cooldown finishing is a use; one use is one use however many effects it has | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A Multicast Item hits once per point of `Multicast`, 0.25 s (`CombatSimEffectDelay`) apart. Each hit is a use for "when you use an Item" triggers and rolls its own crit *(engine: not yet; it counts one use and one crit roll)* | [bazaardb](https://bazaardb.gg/docs/mechanics), data (the delay) |
+| Effects that use another Item fire it as if its cooldown had finished, once per point of its Multicast; they don't work on a Frozen Item | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A use spends 1 Ammo whatever its Multicast; an Item without Ammo can't fire; Ammo refills after each Fight | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
-| A triggered ability (when an Item is used, crits or performs an effect, when a player's Health, Shield, Burn or Poison changes, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item, doesn't repeat for multicast, and rolls its own crit against its Item's `CritChance` | assumed |
+
+## Crits
+| Rule | Source |
+| :-- | :-- |
+| A crit multiplies Damage, Heal, Shield, Regen, Burn and Poison by `CritPercentMultiplier` (200%, so double) *(engine: not yet for Heal and Regen)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics), data (200%) |
+| Only Items with a cooldown can crit *(engine: not yet)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Each use, and each Multicast hit, rolls for a crit once, against its `CritChance` | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A triggered ability on an Item with a cooldown rolls its own crit against that Item's `CritChance` | assumed |
+| An Item "can crit" (`TCardConditionalCanCrit`) when it has a cooldown and one of its abilities deals Damage, Heal, Shield, Regen, Burn or Poison | assumed |
+
+## Damage, Shield, Burn, Poison, Heal and Regen
+| Rule | Source |
+| :-- | :-- |
+| Shield absorbs Damage and sandstorm damage before Health, point for point | owner |
+| Each point of Shield absorbs 2 Burn damage *(engine: not yet; it absorbs 1)* | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Poison ignores Shield | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Burn deals its value every 0.5 s, then drops by 3% (`BurnDecrementByAsPercentage`) of itself, rounded down, at least 1 *(engine: not yet; it rounds to nearest)* | owner (interval), data (3%), [bazaardb](https://bazaardb.gg/docs/mechanics) (rounding) |
+| Poison deals its value every 1 s and doesn't decay | owner, [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Regen heals its value every 1 s | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A Heal also removes Burn and Poison equal to 5% of the amount healed, at least 1 *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| "When you Heal" triggers react only to Heals, not to Regen ticks or Lifesteal | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Gaining max Health in a Fight raises current Health by the same amount; an aura raising max Health applies before the Fight starts | [bazaardb](https://bazaardb.gg/docs/mechanics), assumed (auras) |
+| Lifesteal heals the attacker by the damage it deals | assumed |
+| An effect's amount never goes below 0, even after attribute changes take more than it had; attributes that aren't amounts, such as `FlatCooldownReduction`, may go negative | assumed |
+
+## Triggers, targets and auras
+| Rule | Source |
+| :-- | :-- |
+| A triggered ability (when an Item is used, crits or performs an effect, when a player's Health, Shield, Burn or Poison changes, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item and doesn't repeat for multicast | assumed |
+| A "performed" trigger fires once for each target of the action (an Item that Slows two Items sets off "when you Slow" twice), for any source of the effect, uses or not, and even when the effect does nothing, such as a Slow on an immune Item or a Heal at full Health | [bazaardb](https://bazaardb.gg/docs/mechanics) (once per Item, any source, immune), assumed (full Health) |
 | "When the Fight starts" abilities with a `CombatType` fire only in that kind of Fight; RugSim's Fights against Archetypes and Monsters are PVE | data (CombatType), assumed (PVE) |
 | When triggered abilities keep setting each other off, the engine stops after 200 in one moment and reports it | assumed |
-| A "performed" trigger fires once for each target of the action (an Item that Slows two Items sets off "when you Slow" twice), and fires even when the effect came to 0, such as a Heal at full Health | assumed |
 | The abilities of one use, and the abilities triggered by one happening, resolve by `Priority` (Immediate, Highest, High, Medium, Low, Lowest), then in the order the card or Board lists them; an ability without one counts as Medium. Abilities triggered by different happenings in the same moment resolve in the order those happened | data (Priority), assumed (resolution order) |
-| An effect's amount never goes below 0, even after attribute changes take more than it had; attributes that aren't amounts, such as `FlatCooldownReduction`, may go negative | assumed |
 | An action that changes an attribute reads its amount when it applies; the change lasts the rest of the Fight (also for "until the end of the day or hour", which outlast a Fight), or for `DurationInMs`, and applies before auras: adds first, then multiplies | assumed |
-| A crit multiplies an Item's weapon Damage, Burn, Poison and Shield by `CritPercentMultiplier` (200%, so double) | owner (what crits), data (200%) |
-| Heal and Regen don't crit (the owner's list leaves them out) | assumed |
-| Each use of an Item rolls for a crit once, against its `CritChance` | assumed |
-| A Flying Item takes Freeze and Slow for half as long | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/), [GamerBlurb](https://gamerblurb.com/articles/the-bazaar-flying-mechanic-guide-full-item-list-effects)) |
-| Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`); no shop Item starts the Fight Flying | data |
-| A flight lasts until something stops it, or for its `DurationInMs`; starting a Flying Item again keeps the longer flight, and toggling stops a Flying Item and starts a grounded one | assumed |
-| "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
+| Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |
+| Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
+| Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
 | "When a player's attribute changes" triggers fire for Health, Shield, Burn and Poison, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, and Burn decaying. Max Health, Rage, Tempo, Gold and Level changes are reported, not simulated | assumed |
-| Abilities set off by a Burn, Poison or Regen tick or by the sandstorm resolve in the same moment, before anyone is checked for 0 Health | assumed |
+
+## Flying
+| Rule | Source |
+| :-- | :-- |
+| A Flying Item takes Freeze and Slow for half as long | [bazaardb](https://bazaardb.gg/docs/mechanics), researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)) |
+| Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`); no shop Item starts the Fight Flying | data |
+| Effects that start a flight don't target Items already Flying *(engine: not yet; it refreshes the flight)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A flight lasts until something stops it, or for its `DurationInMs`; toggling stops a Flying Item and starts a grounded one | assumed |
+| "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
 | Whether a Freeze or Slow is halved is decided when it lands: an Item that takes off while Frozen keeps the full Freeze, and one that lands mid-Freeze keeps the halved one | assumed |
-| Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes, on every Monster) |
-| Being Enraged has no effect of its own; abilities react to it (`TTriggerOnPlayerEnraged`, conditions on `Enraged`) | researched, data |
-| Regen heals its value every 1 s | assumed |
-| Heal also removes some Burn and Poison (5% has been reported) | assumed |
-| Lifesteal heals the attacker by the damage it deals | assumed |
-| The sandstorm starts at 30 s, hits both players, and speeds up as GAME_DATA.md describes | data |
+
+## Rage, Enrage and Tempo
+| Rule | Source |
+| :-- | :-- |
+| Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 *(engine: not yet)* | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes) |
+| A hero needs 100 Rage to Enrage; Items, Skills and run events can change that, and the Build sets it | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) (100) |
+| A Monster needs its own `RageMax` (50 for most, 100 for 7) and stays Enraged its `EnragedDurationMax` (5 s for all) | data |
+| A hero stays Enraged 5 s unless something changes it | assumed (the Monsters' value) |
+| Becoming Enraged removes Slow and Freeze from your Items; any cooldown reduction while Enraged comes from Skills such as Karnok's Rage (10%) | [bazaardb](https://bazaardb.gg/docs/mechanics), data ("Base Rage Effect") |
+| A player gains 1 Tempo about every 1.05 s *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+
+## Sandstorm and the end of a Fight
+| Rule | Source |
+| :-- | :-- |
+| The sandstorm's first hit lands in the first step after 30 s (30.05 s). It hits both players every 250 ms, each gap 10 ms shorter down to 150 ms. Each hit deals 1 until the gap reaches its floor (the first 10 hits), then 2 more than the hit before (3, 5, 7, ...) *(engine: not yet; it ramps from the first hit and starts at 30 s)* | data (the constants), [bazaardb](https://bazaardb.gg/docs/mechanics) (this curve reproduces its damage table exactly) |
 | A Fight ends when a player reaches 0 Health; when both do at once, the active player (the user's Build) wins | owner |
 | A Fight still running at 90 s ends there, with no winner | assumed (matches the 90 s timeline the owner chose) |
 
