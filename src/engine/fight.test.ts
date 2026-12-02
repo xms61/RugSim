@@ -134,7 +134,8 @@ describe('simulateFight', () => {
     const twin = blade('twin', 0, { Multicast: 2 });
     const sure = blade('sure', 0, { CritChance: 100 });
     const twinRun = simulateFight({ player: dummy(1000, [twin]), enemy: dummy(1000), constants, seed: 1, maxMs: 2500 });
-    expect(twinRun.byCard.twin).toMatchObject({ uses: 1, damage: 30 });
+    // Each Multicast hit is a use of its own (bazaardb).
+    expect(twinRun.byCard.twin).toMatchObject({ uses: 2, damage: 30 });
     const critRun = simulateFight({ player: dummy(1000, [sure]), enemy: dummy(1000), constants, seed: 1, maxMs: 2000 });
     expect(critRun.byCard.sure).toMatchObject({ uses: 1, crits: 1, damage: 30 });
   });

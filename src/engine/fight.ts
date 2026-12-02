@@ -137,7 +137,7 @@ export type EventKind =
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
- * or the key of the card it happened to. A `use` event's amount is how many times the use repeats (multicast).
+ * or the key of the card it happened to. Each Multicast hit is a `use` event of its own, with amount 1.
  */
 export interface FightEvent {
   t: number;
@@ -664,17 +664,17 @@ export function simulateFight(input: FightInput): FightResult {
    * Damage that Shield can absorb, each point of Shield taking `perShield` of it; Health may go below 0 until the end
    * of the step.
    */
-  const hit = (side: Side, amount: number, blockable: boolean, t: number, perShield = 1) => {
+  const hit = (side: Side, amount: number, blockable: boolean, t: number, perShield = 1, by?: CardState) => {
     const target = players[side];
     let rest = amount;
     if (blockable) {
       const absorbed = Math.min(target.shield * perShield, rest);
       target.shield -= absorbed / perShield;
       rest -= absorbed;
-      playerChanged(side, 'Shield', 'Loss', absorbed / perShield, t);
+      playerChanged(side, 'Shield', 'Loss', absorbed / perShield, t, by);
     }
     target.health -= rest;
-    playerChanged(side, 'Health', 'Loss', rest, t);
+    playerChanged(side, 'Health', 'Loss', rest, t, by);
   };
 
   const amountOf = (source: CardState, action: Json, scope: Scope): number => {
@@ -778,7 +778,7 @@ export function simulateFight(input: FightInput): FightResult {
         events.push({ t, kind, by: source.side, cardKey, target: side, amount: value, crit });
       const performed = PERFORMED_TRIGGER[type];
       if (type === 'TActionPlayerDamage') {
-        hit(side, amount, true, t);
+        hit(side, amount, true, t, 1, source);
         event('damage', amount);
         if (side !== source.side) {
           stats.damage += amount;
@@ -787,22 +787,22 @@ export function simulateFight(input: FightInput): FightResult {
       } else if (type === 'TActionPlayerBurnApply') {
         addToStack(target.burn, amount, cardKey);
         event('burn', amount);
-        playerChanged(side, 'Burn', 'Gain', amount, t);
+        playerChanged(side, 'Burn', 'Gain', amount, t, source);
       } else if (type === 'TActionPlayerPoisonApply') {
         addToStack(target.poison, amount, cardKey);
         event('poison', amount);
-        playerChanged(side, 'Poison', 'Gain', amount, t);
+        playerChanged(side, 'Poison', 'Gain', amount, t, source);
       } else if (type === 'TActionPlayerShieldApply') {
         event('shield', amount);
         target.shield += amount;
         stats.shield += amount;
-        playerChanged(side, 'Shield', 'Gain', amount, t);
+        playerChanged(side, 'Shield', 'Gain', amount, t, source);
       } else if (type === 'TActionPlayerHeal') {
         const healed = Math.max(0, Math.min(amount, target.maxHealth - target.health));
         target.health += healed;
         stats.heal += healed;
         event('heal', healed);
-        playerChanged(side, 'Health', 'Gain', healed, t);
+        playerChanged(side, 'Health', 'Gain', healed, t, source);
         // A Heal removes Burn and Poison worth 5% of its amount, at least 1 (bazaardb), also at full Health (assumed).
         const cleanse = amount > 0 ? Math.max(1, Math.floor((amount * HEAL_CLEANSE_PERCENT) / 100)) : 0;
         for (const [attribute, stack] of [
@@ -812,7 +812,7 @@ export function simulateFight(input: FightInput): FightResult {
           const removed = Math.min(cleanse, stack.total);
           if (removed <= 0) continue;
           scaleStack(stack, stack.total - removed);
-          playerChanged(side, attribute, 'Loss', removed, t);
+          playerChanged(side, attribute, 'Loss', removed, t, source);
         }
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
@@ -823,12 +823,27 @@ export function simulateFight(input: FightInput): FightResult {
     }
   };
 
-  const pending: { at: number; source: CardState; ability: Ability; crit: boolean; change?: number }[] = [];
+  /**
+   * What happens later in the Fight: an ability to apply (its crit already rolled for a use, rolled when it applies
+   * for a triggered one), or a later Multicast hit of an Item.
+   */
+  interface Pending {
+    at: number;
+    source: CardState;
+    ability?: Ability;
+    crit?: boolean;
+    change?: number;
+  }
+  const pending: Pending[] = [];
+  /** When each triggered ability may go off again, per lane: one lane, or one per Item for attribute changes. */
+  const readyAt = new Map<Listener, Map<string, number>>();
 
   interface Change {
     attribute: string;
     kind: 'Gain' | 'Loss';
     amount: number;
+    /** The Item that caused the change, if any. */
+    by?: CardState;
   }
   let triggersThisStep = 0;
   let loopReported = false;
@@ -879,6 +894,13 @@ export function simulateFight(input: FightInput): FightResult {
   ): void {
     for (const listener of listeners) {
       if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change)) continue;
+      // Every effect has a 0.25 s internal cooldown: set off again sooner, it queues. An attribute change set off by
+      // different Items is exempt, so each Item gets its own lane (bazaardb).
+      const lanes = readyAt.get(listener) ?? new Map<string, number>();
+      const by = actor ?? change?.by;
+      const lane = listener.ability.action.$type === MODIFY && by ? by.card.key : '';
+      const at = Math.max(t, lanes.get(lane) ?? 0);
+      if (at > maxMs) continue;
       triggersThisStep += 1;
       if (triggersThisStep > TRIGGER_CAP_PER_STEP) {
         if (!loopReported) {
@@ -886,22 +908,27 @@ export function simulateFight(input: FightInput): FightResult {
           unsupported.push({
             cardKey: listener.state.card.key,
             ability: 'triggers',
-            reason: `triggered abilities kept setting each other off at ${(t / 1000).toFixed(1)} s, so the engine stopped them there`,
+            reason: `more than ${TRIGGER_CAP_PER_STEP} triggered abilities went off at ${(t / 1000).toFixed(1)} s, so the engine stopped there`,
           });
         }
         return;
       }
-      const attributes = listener.state.view.attributes;
-      const crit = canCritNow(attributes) && rng() * 100 < (attributes.CritChance ?? 0);
-      if (crit) (byCard[listener.state.card.key] as CardStats).crits += 1;
-      pending.push({ at: t, source: listener.state, ability: listener.ability, crit, change: change?.amount });
-      if (crit) emit('TTriggerOnCardCritted', listener.state, t);
+      lanes.set(lane, at + constants.effectDelayMs);
+      readyAt.set(listener, lanes);
+      pending.push({ at, source: listener.state, ability: listener.ability, change: change?.amount });
     }
   }
 
-  /** Tells triggers that a player's Health, Shield, Burn or Poison went up or down. */
-  function playerChanged(side: Side, attribute: string, kind: 'Gain' | 'Loss', amount: number, t: number): void {
-    if (amount > 0) emit(PLAYER_CHANGED, null, t, { side }, { attribute, kind, amount });
+  /** Tells triggers that a player's Health, Shield, Burn or Poison went up or down, and which Item did it, if any. */
+  function playerChanged(
+    side: Side,
+    attribute: string,
+    kind: 'Gain' | 'Loss',
+    amount: number,
+    t: number,
+    by?: CardState,
+  ): void {
+    if (amount > 0) emit(PLAYER_CHANGED, null, t, { side }, { attribute, kind, amount, by });
   }
 
   function startedFlying(target: CardState, source: CardState, t: number): void {
@@ -924,30 +951,52 @@ export function simulateFight(input: FightInput): FightResult {
     emit('TTriggerOnCardStoppedFlying', target, t);
   }
 
+  /** Rolls a crit for an Item's effect and counts it; only Items with a cooldown can crit (bazaardb). */
+  const rollCrit = (state: CardState): boolean => {
+    const attributes = state.view.attributes;
+    const crit = canCritNow(attributes) && rng() * 100 < (attributes.CritChance ?? 0);
+    if (crit) (byCard[state.card.key] as CardStats).crits += 1;
+    return crit;
+  };
+
   /** Applies every effect due by `t`, including the ones they trigger, in the order they were scheduled. */
   const settle = (t: number) => {
     pending.sort((a, b) => a.at - b.at);
-    while (pending.length > 0 && (pending[0] as (typeof pending)[number]).at <= t) {
-      const effect = pending.shift() as (typeof pending)[number];
-      apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t, effect.change);
+    while (pending.length > 0 && (pending[0] as Pending).at <= t) {
+      const effect = pending.shift() as Pending;
+      if (!effect.ability) use(effect.source, t);
+      else if (effect.crit !== undefined) {
+        apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t, effect.change);
+      } else {
+        // A triggered ability rolls its own crit only when its effect is one a crit multiplies (assumed), and its
+        // "when it crits" triggers follow the effect.
+        const crit = CRITTABLE.has(String(effect.ability.action.$type)) && rollCrit(effect.source);
+        apply(effect.source, effect.ability.action, effect.ability.prerequisites, crit, t, effect.change);
+        if (crit) emit('TTriggerOnCardCritted', effect.source, t);
+      }
       pending.sort((a, b) => a.at - b.at);
     }
   };
 
-  const fire = (state: CardState, t: number) => {
+  /** One use of an Item: each Multicast hit is one, with its own crit roll (bazaardb). */
+  const use = (state: CardState, t: number) => {
     const stats = byCard[state.card.key] as CardStats;
     stats.uses += 1;
-    const crit = rng() * 100 < (state.view.attributes.CritChance ?? 0);
-    if (crit) stats.crits += 1;
-    const repeats = Math.max(1, Math.floor(state.view.attributes.Multicast ?? 1));
     const key = state.card.key;
-    events.push({ t, kind: 'use', by: state.side, cardKey: key, target: key, amount: repeats, crit });
-    for (let m = 0; m < repeats; m++) {
-      for (const ability of state.fired)
-        pending.push({ at: t + m * constants.effectDelayMs, source: state, ability, crit });
-    }
+    const event: FightEvent = { t, kind: 'use', by: state.side, cardKey: key, target: key, amount: 1, crit: false };
+    events.push(event);
+    const crit = rollCrit(state);
+    event.crit = crit;
+    for (const ability of state.fired) pending.push({ at: t, source: state, ability, crit });
     emit('TTriggerOnItemUsed', state, t);
     if (crit) emit('TTriggerOnCardCritted', state, t);
+  };
+
+  /** A full cooldown: the first hit now, each further Multicast hit `CombatSimEffectDelay` later. */
+  const fire = (state: CardState, t: number) => {
+    const hits = Math.max(1, Math.floor(state.view.attributes.Multicast ?? 1));
+    use(state, t);
+    for (let m = 1; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
   };
 
   const storm = constants.sandstorm;

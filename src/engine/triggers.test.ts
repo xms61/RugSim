@@ -117,7 +117,7 @@ describe('triggered abilities', () => {
     expect(run([weapon('a', 0), either], 2000).byCard.either?.damage).toBe(3);
   });
 
-  it('stop and report triggers that keep setting each other off', () => {
+  it('space triggers that keep setting each other off 0.25 s apart', () => {
     const ping = (key: string, socket: number) =>
       card(key, socket, { CooldownMax: 60000, HasteAmount: 100, HasteTargets: 1 }, [
         {
@@ -137,13 +137,31 @@ describe('triggered abilities', () => {
         },
       },
     ]);
-    const result = run([ping('a', 0), ping('b', 1), starter], 1000);
-    // Either looping card can be the one that hits the limit.
-    expect(result.unsupported).toHaveLength(1);
-    expect(result.unsupported[0]).toMatchObject({
-      ability: 'triggers',
-      reason: 'triggered abilities kept setting each other off at 1.0 s, so the engine stopped them there',
-    });
+    const result = run([ping('a', 0), ping('b', 1), starter], 1600);
+    // Each effect waits out its 0.25 s internal cooldown, so the loop runs four times a second instead of piling up.
+    expect(result.unsupported).toEqual([]);
+    const hastesBy = (key: string) =>
+      result.events.filter((e) => e.kind === 'haste' && e.cardKey === key).map((e) => e.t);
+    expect(new Set(hastesBy('a'))).toEqual(new Set([1000, 1250, 1500]));
+  });
+
+  it('stop and report more than 200 triggered abilities in one moment', () => {
+    const crowd = Array.from({ length: 10 }, (_, i) =>
+      card(
+        `c${i}`,
+        i,
+        {},
+        Array.from({ length: 21 }, () => ({ Trigger: { $type: 'TTriggerOnFightStarted' }, Action: hurt(1) })),
+      ),
+    );
+    const result = run(crowd, 50);
+    expect(result.unsupported).toEqual([
+      {
+        cardKey: expect.any(String),
+        ability: 'triggers',
+        reason: 'more than 200 triggered abilities went off at 0.0 s, so the engine stopped there',
+      },
+    ]);
   });
 });
 
@@ -237,7 +255,8 @@ describe('performed triggers', () => {
       { Trigger: { $type: 'TTriggerOnCardPerformedSlow', Subject: myBoard, Target: null }, Action: hurt(1) },
     ]);
     const enemies = [weapon('e1', 0, { CooldownMax: 60000 }), weapon('e2', 1, { CooldownMax: 60000 })];
-    expect(run([slower, perSlow], 1000, enemies).byCard.perSlow?.damage).toBe(2);
+    // Slowing two Items sets perSlow off twice: at 1 s and, after its 0.25 s internal cooldown, at 1.25 s.
+    expect(run([slower, perSlow], 1300, enemies).byCard.perSlow?.damage).toBe(2);
 
     const hasteRight = card('haster', 0, { CooldownMax: 1000, HasteAmount: 1000, HasteTargets: 1 }, [
       {

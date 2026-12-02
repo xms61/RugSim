@@ -87,7 +87,8 @@ describe('player attribute change triggers', () => {
     const foe = card('foe', 0, { CooldownMax: 1000, DamageAmount: 50 }, [
       { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
     ]);
-    const result = run([medic, mend], [foe], 4000);
+    // The Heal and the Regen tick at 4 s set mend off twice in one moment; the second waits 0.25 s, so run past it.
+    const result = run([medic, mend], [foe], 4300);
     const healed = result.byCard.medic?.heal ?? 0;
     const regenerated = result.events
       .filter((e) => e.kind === 'regenTick')

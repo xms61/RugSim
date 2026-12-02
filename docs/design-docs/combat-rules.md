@@ -13,9 +13,10 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Rule | Source |
 | :-- | :-- |
 | A Fight runs in steps of 50 ms (20 a second) | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| Every effect has an internal cooldown of 0.25 s: when the same effect is set off again sooner, the extra ones queue and go off one at a time, 0.25 s apart. Effects that only change an Item's attributes ("gains +10 Damage") are exempt when different Items set them off *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| Every effect has an internal cooldown of 0.25 s: when the same effect is set off again sooner, the extra ones queue and go off one at a time, 0.25 s apart. Effects that only change an Item's attributes ("gains +10 Damage") are exempt when different Items set them off | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| The internal cooldown applies to triggered abilities, each on its own clock (per Item that sets it off, for attribute changes); an effect queued past the Fight's end never goes off | assumed |
 | Within one moment, cooldowns fire first, then their effects, then Burn, Poison and Regen ticks, then the sandstorm; a player is checked for 0 Health only after all of them, so Regen or a Heal can save a player that same moment, while a Shield can't undo Health already lost | assumed |
-| Abilities set off by a Burn, Poison or Regen tick or by the sandstorm resolve in the same moment, before anyone is checked for 0 Health | assumed |
+| Abilities set off by a Burn, Poison or Regen tick or by the sandstorm resolve in the same moment, before anyone is checked for 0 Health, unless their internal cooldown queues them | assumed |
 | Burn ticks on the Fight's clock (every 0.5 s from the start), not from when it was applied; Poison and Regen tick on whole seconds | assumed |
 
 ## Cooldowns, Haste, Slow, Freeze and Charge
@@ -37,7 +38,8 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Rule | Source |
 | :-- | :-- |
 | Only an Item with a cooldown is ever used, and only its cooldown finishing is a use; one use is one use however many effects it has | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| A Multicast Item hits once per point of `Multicast`, 0.25 s (`CombatSimEffectDelay`) apart. Each hit is a use for "when you use an Item" triggers and rolls its own crit *(engine: not yet; it counts one use and one crit roll)* | [bazaardb](https://bazaardb.gg/docs/mechanics), data (the delay) |
+| A Multicast Item hits once per point of `Multicast`, 0.25 s (`CombatSimEffectDelay`) apart. Each hit is a use for "when you use an Item" triggers and rolls its own crit | [bazaardb](https://bazaardb.gg/docs/mechanics), data (the delay) |
+| A Multicast Item's later hits go off even if it is Frozen or Slowed in between | assumed |
 | Effects that use another Item fire it as if its cooldown had finished, once per point of its Multicast; they don't work on a Frozen Item | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | A use spends 1 Ammo whatever its Multicast; an Item without Ammo can't fire; Ammo refills after each Fight | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
@@ -48,7 +50,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A crit multiplies Damage, Heal, Shield, Regen, Burn and Poison by `CritPercentMultiplier` (200%, so double) | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics), data (200%) |
 | Only Items with a cooldown can crit | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Each use, and each Multicast hit, rolls for a crit once, against its `CritChance` | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| A triggered ability on an Item with a cooldown rolls its own crit against that Item's `CritChance` | assumed |
+| A triggered ability on an Item with a cooldown rolls its own crit against that Item's `CritChance` when it goes off, but only if its effect is one a crit multiplies (Damage, Heal, Shield, Regen, Burn or Poison); a triggered Charge, Haste or attribute change never crits. "When it crits" triggers go off after the effect that crit, and after a use's own effects and "when used" triggers | assumed |
 | An Item "can crit" (`TCardConditionalCanCrit`) when it has a cooldown and one of its abilities deals Damage, Heal, Shield, Regen, Burn or Poison | assumed |
 
 ## Damage, Shield, Burn, Poison, Heal and Regen
@@ -71,10 +73,10 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 ## Triggers, targets and auras
 | Rule | Source |
 | :-- | :-- |
-| A triggered ability (when an Item is used, crits or performs an effect, when a player's Health, Shield, Burn or Poison changes, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item and doesn't repeat for multicast | assumed |
+| A triggered ability (when an Item is used, crits or performs an effect, when a player's Health, Shield, Burn or Poison changes, or when the Fight starts) applies in the same moment unless its internal cooldown queues it, once: it isn't a use of its Item and doesn't repeat for multicast | assumed |
 | A "performed" trigger fires once for each target of the action (an Item that Slows two Items sets off "when you Slow" twice), for any source of the effect, uses or not, and even when the effect does nothing, such as a Slow on an immune Item or a Heal at full Health | [bazaardb](https://bazaardb.gg/docs/mechanics) (once per Item, any source, immune), assumed (full Health) |
 | "When the Fight starts" abilities with a `CombatType` fire only in that kind of Fight; RugSim's Fights against Archetypes and Monsters are PVE | data (CombatType), assumed (PVE) |
-| When triggered abilities keep setting each other off, the engine stops after 200 in one moment and reports it | assumed |
+| When more than 200 triggered abilities go off in one moment, the engine stops there and reports it | assumed |
 | The abilities of one use, and the abilities triggered by one happening, resolve by `Priority` (Immediate, Highest, High, Medium, Low, Lowest), then in the order the card or Board lists them; an ability without one counts as Medium. Abilities triggered by different happenings in the same moment resolve in the order those happened | data (Priority), assumed (resolution order) |
 | An action that changes an attribute reads its amount when it applies; the change lasts the rest of the Fight (also for "until the end of the day or hour", which outlast a Fight), or for `DurationInMs`, and applies before auras: adds first, then multiplies | assumed |
 | Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |

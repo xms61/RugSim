@@ -89,7 +89,8 @@ describe('auras', () => {
       attributes: { CooldownMax: 2000, DamageAmount: 10 },
       auras: [modify('Multicast', 'Add', fixed(1))],
     });
-    expect(run([twin], 2500).byCard.twin).toMatchObject({ uses: 1, damage: 20 });
+    // Multicast 2 from the aura: two hits, each a use (bazaardb).
+    expect(run([twin], 2500).byCard.twin).toMatchObject({ uses: 2, damage: 20 });
   });
 
   it('reach every Item in a section that matches their conditions', () => {

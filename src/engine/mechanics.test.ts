@@ -263,3 +263,137 @@ describe('flight', () => {
     expect(result.events.filter((e) => e.kind === 'flyingStop').map((e) => e.t)).toEqual([1500]);
   });
 });
+
+describe('Multicast and the internal cooldown', () => {
+  const used = { $type: 'TTriggerOnItemUsed', Subject: { $type: 'TTargetCardSection', TargetSection: 'SelfHand' } };
+  const damageTimes = (result: ReturnType<typeof run>, key: string) =>
+    result.events.filter((e) => e.kind === 'damage' && e.cardKey === key).map((e) => e.t);
+
+  it('makes each Multicast hit a use, 0.25 s apart, with its own crit roll', () => {
+    const triple = card('triple', 0, { CooldownMax: 1000, DamageAmount: 1, Multicast: 3 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+    ]);
+    const counter = card('counter', 1, {}, [
+      { Trigger: used, Action: { $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(10) } },
+    ]);
+    const result = run([triple, counter], [], 1500);
+    expect(usesOf(result, 'triple')).toEqual([1000, 1250, 1500]);
+    expect(result.byCard.triple?.uses).toBe(3);
+    expect(damageTimes(result, 'counter')).toEqual([1000, 1250, 1500]);
+
+    // One cooldown of 20 hits: the hits roll separately, so some crit and some don't.
+    const lucky = card('lucky', 0, { CooldownMax: 10000, DamageAmount: 1, Multicast: 20, CritChance: 50 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+    ]);
+    const luckyRun = run([lucky], [], 14750);
+    const crits = luckyRun.events.filter((e) => e.kind === 'use').map((e) => e.crit);
+    expect(crits).toHaveLength(20);
+    expect(crits).toContain(true);
+    expect(crits).toContain(false);
+    expect(luckyRun.byCard.lucky?.crits).toBe(crits.filter(Boolean).length);
+  });
+
+  it('resolves a use\u2019s own effects before what its crit sets off', () => {
+    const sharp = card('sharp', 0, { CooldownMax: 1000, DamageAmount: 10, CritChance: 100 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+      {
+        Trigger: { $type: 'TTriggerOnCardCritted' },
+        Action: {
+          $type: 'TActionCardModifyAttribute',
+          AttributeType: 'DamageAmount',
+          Operation: 'Add',
+          Value: fixed(10),
+          Target: selfCard,
+        },
+      },
+    ]);
+    // The crit doubles the 10 it hit with; the +10 it sets off only counts from the next use.
+    const hits = run([sharp], [], 2000)
+      .events.filter((e) => e.kind === 'damage')
+      .map((e) => e.amount);
+    expect(hits).toEqual([20, 40]);
+  });
+
+  it('never rolls a crit for a triggered Charge, so "when you crit, Charge" does not feed itself', () => {
+    const engine = card('engine', 0, { CooldownMax: 5000, DamageAmount: 1, CritChance: 100 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+      {
+        Trigger: {
+          $type: 'TTriggerOnCardCritted',
+          Subject: { $type: 'TTargetCardSection', TargetSection: 'SelfHand' },
+        },
+        Action: { $type: 'TActionCardCharge', Target: selfCard, Value: fixed(1000) },
+      },
+    ]);
+    const result = run([engine], [], 20000);
+    const charges = result.events.filter((e) => e.kind === 'charge').length;
+    expect(result.unsupported).toEqual([]);
+    expect(result.byCard.engine?.crits).toBe(result.byCard.engine?.uses);
+    expect(charges).toBe(result.byCard.engine?.uses);
+  });
+
+  it('queues an effect set off again within 0.25 s, one at a time, 0.25 s apart', () => {
+    const counter = card('counter', 2, {}, [
+      { Trigger: used, Action: { $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(10) } },
+    ]);
+    // Two Items used at 1 s set off the same effect twice: it goes off at 1 s and again at 1.25 s.
+    const result = run([hitter('a', 0, 1000), hitter('b', 1, 1000), counter], [], 1300);
+    expect(damageTimes(result, 'counter')).toEqual([1000, 1250]);
+  });
+
+  it('lets an attribute change set off by different Items apply at once, and queues it for the same Item', () => {
+    const grow = card('grow', 2, { DamageAmount: 1 }, [
+      {
+        Trigger: {
+          $type: 'TTriggerOnCardPerformedSlow',
+          Subject: { $type: 'TTargetCardSection', TargetSection: 'SelfHand' },
+        },
+        Action: {
+          $type: 'TActionCardModifyAttribute',
+          AttributeType: 'DamageAmount',
+          Operation: 'Add',
+          Value: fixed(1),
+          Target: selfCard,
+        },
+      },
+    ]);
+    const slower = (key: string, socket: number, targets: number) =>
+      card(key, socket, { CooldownMax: 1000, SlowAmount: 1000, SlowTargets: targets }, [
+        {
+          Trigger: fired,
+          Action: { $type: 'TActionCardSlow', Target: { $type: 'TTargetCardRandom', TargetSection: 'OpponentHand' } },
+        },
+      ]);
+    const enemies = [hitter('e1', 0, 60000), hitter('e2', 1, 60000)];
+    const modifies = (result: ReturnType<typeof run>) =>
+      result.events.filter((e) => e.kind === 'modify').map((e) => e.t);
+    // Two Items each Slow once at 1 s: both changes apply at 1 s.
+    expect(modifies(run([slower('s1', 0, 1), slower('s2', 1, 1), grow], enemies, 1000))).toEqual([1000, 1000]);
+    // One Item Slows two Items at 1 s: the second change waits 0.25 s.
+    expect(modifies(run([slower('s1', 0, 2), grow], enemies, 1300))).toEqual([1000, 1250]);
+  });
+
+  it('gives an attribute change a lane per Item also when a player\u2019s Health changes', () => {
+    const grow = card('grow', 2, { DamageAmount: 1 }, [
+      {
+        Trigger: {
+          $type: 'TTriggerOnPlayerAttributeChanged',
+          Subject: opponent,
+          AttributeType: 'Health',
+          ChangeType: 'Loss',
+          Source: null,
+        },
+        Action: {
+          $type: 'TActionCardModifyAttribute',
+          AttributeType: 'DamageAmount',
+          Operation: 'Add',
+          Value: fixed(1),
+          Target: selfCard,
+        },
+      },
+    ]);
+    // Two Items hurt the opponent at 1 s: the change goes off for each at once.
+    const result = run([hitter('a', 0, 1000), hitter('b', 1, 1000), grow], [], 1000);
+    expect(result.events.filter((e) => e.kind === 'modify').map((e) => e.t)).toEqual([1000, 1000]);
+  });
+});
