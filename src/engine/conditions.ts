@@ -99,8 +99,13 @@ const READ_ATTRIBUTES = new Set([
   'PercentSlowReduction',
   'PercentFreezeReduction',
   'DestroyImmunity',
+  'AmmoMax',
+  'ReloadAmount',
+  'ReloadTargets',
   // 1 while the Item is Flying; the engine sets it from the flight state.
   'Flying',
+  // Ammo left: AmmoMax less what the Item has spent; only uses and Reload change it.
+  'Ammo',
 ]);
 
 export function isReadAttribute(name: unknown): boolean {

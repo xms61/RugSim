@@ -48,7 +48,7 @@ Card attributes live in a tier's `Attributes` and change during a fight. Data un
 - Percentages are whole numbers: `CritChance` 50 is 50%; `PercentCooldownReduction`, `PercentSlowReduction`, `PercentFreezeReduction`, `PercentDamageReduction`.
 - `DamageCrit` adds percentage points to the crit multiplier (Cutlass: +100 with the tooltip "double Crit Damage"); the base multiplier is the game mode's `CritPercentMultiplier`, 200 (inferred).
 - `Multicast` is how many hits one full cooldown gives, 0.25 s apart; each hit is a use of its own (bazaardb.gg).
-- `AmmoMax` and `Ammo` limit uses until a reload (inferred).
+- `AmmoMax` is how many uses an Item has before it must be Reloaded; `Ammo`, in conditions and values, is how many it has left (data: Meat's "when this runs out of Ammo" tests `Ammo` = 0). A `ReloadAmount` of 99 means to full.
 - `Custom_0` to `Custom_12` are per-item counters and parameters; only the item's own abilities and tooltips give them meaning.
 - `Flying`, `Tiny`, `Heated`, `Chilled` are 0/1 or count states that conditions test.
 - `BuyPrice`, `SellPrice` matter in combat only where an ability scales with value.

@@ -147,7 +147,8 @@ export type EventKind =
   | 'enrageEnd'
   | 'destroy'
   | 'repair'
-  | 'maxHealth';
+  | 'maxHealth'
+  | 'reload';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -246,8 +247,12 @@ const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
   TActionPlayerHeal: 'TTriggerOnCardPerformedHeal',
   TActionPlayerRegenApply: 'TTriggerOnCardPerformedRegen',
   TActionCardDisable: PERFORMED_DESTRUCTION,
+  TActionCardReload: 'TTriggerOnCardPerformedReload',
 };
-const CARD_PERFORMED = new Set(['Slow', 'Haste', 'Freeze', 'Charge'].map((k) => `TTriggerOnCardPerformed${k}`));
+const CARD_PERFORMED = new Set(
+  ['Slow', 'Haste', 'Freeze', 'Charge', 'Reload'].map((k) => `TTriggerOnCardPerformed${k}`),
+);
+const RELOAD = 'TActionCardReload';
 /** "When an Item's attribute changes": its Flying, a Freeze, Slow or Haste landing, or an effect changing a value. */
 const CARD_CHANGED = 'TTriggerOnCardAttributeChanged';
 /** States the engine keeps as timers; only their landing (a Gain) is reported to triggers. */
@@ -335,6 +340,10 @@ interface CardState {
   modifiers: Modifier[];
   /** Destroyed for now: no charging, uses, triggers or auras, and no targeting, until Repaired. */
   destroyed: boolean;
+  /** Ammo spent and not yet Reloaded; the `Ammo` attribute is `AmmoMax` less this. */
+  ammoSpent: number;
+  /** Ammo the uses under way will spend once their first hit has resolved; a Reload they set off refills it. */
+  ammoPending: number;
 }
 
 /** The Item that set a trigger off, and the Item it was about. */
@@ -505,7 +514,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   if (names(body, 'TTargetCardTriggerTarget') && !triggerNames(trigger, NAMES_TARGET)) return TARGET_UNKNOWN;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
-  const cardTargeted = CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY;
+  const cardTargeted =
+    CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY || type === RELOAD;
   if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR && type !== PLAYER_MODIFY) {
     return `action ${type} is not simulated yet`;
   }
@@ -530,8 +540,12 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     }
   }
   if (type === MODIFY) {
-    // Flying is the flight state; only flight actions change it.
-    if (!isReadAttribute(action.AttributeType) || action.AttributeType === 'Flying') {
+    // Flying and Ammo are states: only flight actions, and uses and Reload, change them.
+    if (
+      !isReadAttribute(action.AttributeType) ||
+      action.AttributeType === 'Flying' ||
+      action.AttributeType === 'Ammo'
+    ) {
       return `changing attribute ${String(action.AttributeType)} is not simulated yet`;
     }
     if (!OPERATIONS.has(String(action.Operation)))
@@ -561,7 +575,7 @@ function auraProblem(aura: Json): string | null {
   const type = String(action.$type);
   const target = action.Target as Json | null | undefined;
   if (type === 'TAuraActionCardModifyAttribute') {
-    if (!isReadAttribute(action.AttributeType) || action.AttributeType === 'Flying')
+    if (!isReadAttribute(action.AttributeType) || action.AttributeType === 'Flying' || action.AttributeType === 'Ammo')
       return `aura on attribute ${String(action.AttributeType)} is not simulated yet`;
     if (!OPERATIONS.has(String(action.Operation)))
       return `aura operation ${String(action.Operation)} is not simulated yet`;
@@ -688,6 +702,8 @@ export function simulateFight(input: FightInput): FightResult {
         fired,
         modifiers: [],
         destroyed: false,
+        ammoSpent: 0,
+        ammoPending: 0,
       };
       fired.sort((a, b) => a.rank - b.rank);
       for (const { ability, trigger } of triggered) listeners.push({ state, ability, trigger });
@@ -794,6 +810,12 @@ export function simulateFight(input: FightInput): FightResult {
         }
         for (const [attribute, value] of Object.entries(multiplies.get(state) ?? {})) {
           next[attribute] = (next[attribute] ?? ATTRIBUTE_DEFAULTS[attribute] ?? 0) * value;
+        }
+        const ammoMax = next.AmmoMax ?? 0;
+        if (ammoMax > 0) {
+          // A lower AmmoMax cuts Ammo but leaves no debt for a later Reload to pay off (assumed).
+          state.ammoSpent = Math.min(state.ammoSpent, ammoMax);
+          next.Ammo = Math.min(ammoMax, Math.max(0, ammoMax - state.ammoSpent));
         }
         if (!sameAttributes(next, state.view.attributes)) {
           state.view.attributes = next;
@@ -991,6 +1013,27 @@ export function simulateFight(input: FightInput): FightResult {
       }
       return;
     }
+    if (type === RELOAD) {
+      // Only Items with Ammo can be Reloaded (assumed; most Reloads in the data also ask for `AmmoMax` above 0).
+      const loaded = (v: CardView) => (v.attributes.AmmoMax ?? 0) > 0;
+      for (const view of targetsOf(source, action, scope, loaded)) {
+        const target = stateOf.get(view) as CardState;
+        const before = target.view.attributes.Ammo ?? 0;
+        // Ammo a use under way is about to spend counts as spent, so a Reload that use sets off refills it (data:
+        // Infinite Potion's "Reload this" on its own Regen).
+        const restored = Math.max(0, Math.min(amount, target.ammoSpent + target.ammoPending));
+        target.ammoSpent -= restored;
+        applyAuras();
+        const gained = (target.view.attributes.Ammo ?? 0) - before;
+        events.push({ t, kind: 'reload', by: source.side, cardKey, target: target.card.key, amount: restored });
+        // "When you Reload" goes off even for an Item already full, as "when you Slow" does for an immune one (assumed).
+        together(t, () => {
+          cardChanged(target, 'Ammo', gained, t, source);
+          emit(PERFORMED_TRIGGER[type] as string, source, t, { card: target });
+        });
+      }
+      return;
+    }
     if (CARD_ACTIONS.has(type)) {
       const kind: EventKind =
         type === 'TActionCardHaste'
@@ -1126,6 +1169,8 @@ export function simulateFight(input: FightInput): FightResult {
     about?: About;
     /** Its prerequisites were already checked when its trigger went off. */
     checked?: boolean;
+    /** Spends the Item's Ammo for the use just made, instead of using it. */
+    spend?: boolean;
   }
   /** Something that triggers can listen for: an Item used, a player's Health lost, an Item Destroyed. */
   interface Happening {
@@ -1419,11 +1464,18 @@ export function simulateFight(input: FightInput): FightResult {
 
   /** Runs one effect, then resolves, depth-first, the happenings it raised. */
   function run(effect: Effect, t: number): void {
-    if (effect.source.destroyed && !effect.lastWish) return;
+    // A spend still happens for an Item Destroyed by its own use, so a Repair doesn't give it back.
+    if (effect.source.destroyed && !effect.lastWish && !effect.spend) return;
     const outer = raised;
     const mine: Batch[] = [];
     raised = mine;
-    if (!effect.ability) use(effect.source, t);
+    if (effect.spend) {
+      const before = effect.source.view.attributes.Ammo ?? 0;
+      effect.source.ammoPending -= 1;
+      effect.source.ammoSpent += 1;
+      applyAuras();
+      cardChanged(effect.source, 'Ammo', (effect.source.view.attributes.Ammo ?? 0) - before, t);
+    } else if (!effect.ability) use(effect.source, t);
     else if (effect.crit !== undefined) {
       const prerequisites = effect.checked ? null : effect.ability.prerequisites;
       apply(effect.source, effect.ability.action, prerequisites, effect.crit, t, effect.change, effect.about);
@@ -1471,7 +1523,15 @@ export function simulateFight(input: FightInput): FightResult {
   /** A full cooldown: the first hit now, each further Multicast hit `CombatSimEffectDelay` later. */
   const fire = (state: CardState, t: number) => {
     const hits = Math.max(1, Math.floor(state.view.attributes.Multicast ?? 1));
-    for (let m = 0; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
+    for (let m = 0; m < hits; m++) {
+      pending.push({ at: t + m * constants.effectDelayMs, source: state });
+      // A use spends 1 Ammo whatever its Multicast (bazaardb), once its first hit has resolved, so what that hit
+      // reads is the Ammo it had (data: Tommoo Gun's "Damage equal to this item's ammo").
+      if (m === 0 && (state.view.attributes.AmmoMax ?? 0) > 0) {
+        state.ammoPending += 1;
+        pending.push({ at: t, source: state, spend: true });
+      }
+    }
   };
 
   const storm = constants.sandstorm;
@@ -1522,6 +1582,12 @@ export function simulateFight(input: FightInput): FightResult {
       const rate = speed > 1 ? Math.min(speed, cooldown / COOLDOWN_FLOOR_MS) : speed;
       state.charge += STEP_MS * rate;
       if (!frozen && state.charge >= cooldown) {
+        // An Item out of Ammo can't fire (bazaardb): it waits, full, for a Reload (assumed).
+        const ammoMax = state.view.attributes.AmmoMax ?? 0;
+        if (ammoMax > 0 && (state.view.attributes.Ammo ?? 0) <= 0) {
+          state.charge = cooldown;
+          continue;
+        }
         state.charge -= cooldown;
         fire(state, t);
       }

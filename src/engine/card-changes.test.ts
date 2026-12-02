@@ -198,16 +198,14 @@ describe('when an attribute changes', () => {
 });
 
 describe('what stays reported', () => {
-  it('reports Ammo, the cooldown, losing a Freeze, and conditions on the values before and after', () => {
+  it('reports the cooldown, losing a Freeze, and conditions on the values before and after', () => {
     const odd = card('odd', 0, { CooldownMax: 1000 }, [
-      { Trigger: changed('Ammo', 'Loss'), Action: damage(1) },
       // Shaped like Coconut Bolas: its cooldown shrinks through `PercentCooldownReduction`, never `CooldownMax`.
       { Trigger: changed('CooldownMax', 'Loss'), Action: damage(1) },
       { Trigger: changed('Freeze', 'Loss'), Action: damage(1) },
       { Trigger: { ...changed('CritChance', 'Gain'), CurrentValue: fixed(50) }, Action: damage(1) },
     ]);
     expect(run([odd], [idle('x', 0)], 50).unsupported.map((u) => u.reason)).toEqual([
-      'changes to Ammo are not simulated yet',
       'changes to CooldownMax are not simulated yet',
       'losing Freeze is not simulated yet',
       'conditions on the value before or after a change are not simulated yet',
