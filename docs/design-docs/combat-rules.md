@@ -78,6 +78,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | "When the Fight starts" abilities with a `CombatType` fire only in that kind of Fight; RugSim's Fights against Archetypes and Monsters are PVE | data (CombatType), assumed (PVE) |
 | When more than 200 triggered abilities go off in one moment, the engine stops there and reports it | assumed |
 | The abilities of one use, and the abilities triggered by one happening, resolve by `Priority` (Immediate, Highest, High, Medium, Low, Lowest), then in the order the card or Board lists them; an ability without one counts as Medium. Abilities triggered by different happenings in the same moment resolve in the order those happened | data (Priority), assumed (resolution order) |
+| An ability's `Prerequisites` are checked when its effect applies, not when its trigger goes off, so an earlier effect of the same moment can change the answer | assumed |
 | An action that changes an attribute reads its amount when it applies; the change lasts the rest of the Fight (also for "until the end of the day or hour", which outlast a Fight), or for `DurationInMs`, and applies before auras: adds first, then multiplies | assumed |
 | Auras hold continuously: every Item's attributes are recomputed from its tier at the start of each moment, adding every aura's Add and Subtract first and then applying its Multiply, until the values stop changing | assumed |
 | Random targets are drawn from every Item on that Board, including passive Items without a cooldown | assumed |
@@ -93,6 +94,20 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A flight lasts until something stops it, or for its `DurationInMs`; toggling stops a Flying Item and starts a grounded one | assumed |
 | "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
 | Whether a Freeze or Slow is halved is decided when it lands: an Item that takes off while Frozen keeps the full Freeze, and one that lands mid-Freeze keeps the halved one | assumed |
+
+## Destroy, Repair and immunities
+| Rule | Source |
+| :-- | :-- |
+| "Destroy" in an Item's text is `TActionCardDisable`: a Destroyed Item stays on the Board but stops for the rest of the Fight unless Repaired (`TActionCardRepair`) | data (tooltips and Repair) |
+| A Destroyed Item doesn't charge, use, trigger or hold its auras, its pending effects and later Multicast hits are dropped, and nothing can target, count or condition on it, except Repair, triggers about Destroys, and the Item's own effects on itself | assumed |
+| "When this is destroyed" (`TTriggerOnBeforeCardDestroyed`) goes off before its Item stops, and still goes off after; then "when one of your Items is destroyed" (`TTriggerOnCardDisabled`), then "when you destroy" (`TTriggerOnCardPerformedDestruction`), once per Item Destroyed. Their `Source` is the Item that destroyed | data (trigger names, `Source`), assumed (order) |
+| An Item with `DestroyImmunity` (Radiant) can't be Destroyed, and a random Destroy picks only Items it can Destroy; nothing goes off for an Item it couldn't take | data (Radiant), assumed (picks, triggers) |
+| A Repaired Item starts its cooldown again from 0 | assumed |
+| A Destroyed Item keeps the attributes it had when Destroyed, auras included, so its "when this is destroyed" effects read them; changes made to it while Destroyed wait until it is Repaired (so Buster's "the first time" check still sees 0 and its extra Destroy goes off, as its text says) | assumed |
+| "All Items to the left/right" with a count of its own (`TargetCount` or a `*Targets` attribute) takes only the nearest that many, even when the nearest can't be affected (an immune Item stops Tractor Beam's Destroy) | data (Tractor Beam: "Destroy the next item to the right"), assumed (immune) |
+| A random Freeze or Slow can pick an Item immune to it: it lasts 0 and still sets off "when you Freeze" or "when you Slow"; only a random Destroy skips immune Items | [bazaardb](https://bazaardb.gg/docs/mechanics) (Slow), assumed (Freeze, Destroy) |
+| `PercentFreezeReduction` and `PercentSlowReduction` shorten a Freeze or Slow by that share, before Flying halves what is left; Radiant has 100 of each | data (Radiant), assumed (the order) |
+| `Heated` and `Chilled` are states with no effect of their own: auras and timed changes give them, and Items react to them through conditions | data |
 
 ## Rage, Enrage and Tempo
 | Rule | Source |

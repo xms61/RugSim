@@ -142,7 +142,9 @@ export type EventKind =
   | 'storm'
   | 'rage'
   | 'enrage'
-  | 'enrageEnd';
+  | 'enrageEnd'
+  | 'destroy'
+  | 'repair';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -196,6 +198,14 @@ const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply']);
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
+/** "Destroy" in the game's text. */
+const DESTROY = 'TActionCardDisable';
+const REPAIR = 'TActionCardRepair';
+const BEFORE_DESTROYED = 'TTriggerOnBeforeCardDestroyed';
+const CARD_DISABLED = 'TTriggerOnCardDisabled';
+const PERFORMED_DESTRUCTION = 'TTriggerOnCardPerformedDestruction';
+/** Triggers about a Destroy, which see Destroyed Items and may say which Item destroyed (`Source`). */
+const DESTROY_TRIGGERS = new Set([BEFORE_DESTROYED, CARD_DISABLED, PERFORMED_DESTRUCTION]);
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
@@ -219,11 +229,15 @@ const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
   TActionPlayerShieldApply: 'TTriggerOnCardPerformedShield',
   TActionPlayerHeal: 'TTriggerOnCardPerformedHeal',
   TActionPlayerRegenApply: 'TTriggerOnCardPerformedRegen',
+  TActionCardDisable: PERFORMED_DESTRUCTION,
 };
 const CARD_PERFORMED = new Set(['Slow', 'Haste', 'Freeze', 'Charge'].map((k) => `TTriggerOnCardPerformed${k}`));
 const TRIGGERS = new Set([
   ENRAGED,
   ENRAGE_ENDED,
+  BEFORE_DESTROYED,
+  CARD_DISABLED,
+  PERFORMED_DESTRUCTION,
   'TTriggerOnCardFired',
   'TTriggerOnItemUsed',
   'TTriggerOnCardCritted',
@@ -287,6 +301,8 @@ interface CardState {
   flyingUntil: number;
   fired: Ability[];
   modifiers: Modifier[];
+  /** Destroyed for now: no charging, uses, triggers or auras, and no targeting, until Repaired. */
+  destroyed: boolean;
 }
 
 interface Aura {
@@ -358,9 +374,12 @@ function triggerProblem(trigger: unknown): string | null {
       return `change type ${String(t.ChangeType)} is not simulated yet`;
     return targetProblem(t.Subject, false);
   }
+  if (t.Source != null && type !== BEFORE_DESTROYED && type !== CARD_DISABLED)
+    return 'trigger sources are not simulated yet';
   return firstProblem(
     targetProblem(t.Subject, true),
-    t.Target != null ? targetProblem(t.Target, CARD_PERFORMED.has(type)) : null,
+    t.Target != null ? targetProblem(t.Target, CARD_PERFORMED.has(type) || type === PERFORMED_DESTRUCTION) : null,
+    t.Source != null ? targetProblem(t.Source, true) : null,
   );
 }
 
@@ -386,7 +405,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   }
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
-  if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type) && type !== MODIFY && !FLYING_ACTIONS.has(type)) {
+  const cardTargeted = CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY;
+  if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR) {
     return `action ${type} is not simulated yet`;
   }
   if (type === MODIFY || type === 'TActionCardFlyingStart') {
@@ -410,7 +430,7 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   const defaultAttribute = AMOUNT_BY_ACTION[type];
   return firstProblem(
     prerequisitesProblem(ability.Prerequisites),
-    targetProblem(action.Target, CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type)),
+    targetProblem(action.Target, cardTargeted || type === REPAIR),
     own != null
       ? valueProblem(own)
       : defaultAttribute && attributes[defaultAttribute] === undefined
@@ -553,6 +573,7 @@ export function simulateFight(input: FightInput): FightResult {
         flyingUntil: 0,
         fired,
         modifiers: [],
+        destroyed: false,
       };
       fired.sort((a, b) => a.rank - b.rank);
       for (const { ability, trigger } of triggered) listeners.push({ state, ability, trigger });
@@ -578,8 +599,8 @@ export function simulateFight(input: FightInput): FightResult {
   const stateOf = new Map(cards.map((state) => [state.view, state]));
   const views = cards.map((state) => state.view);
 
-  const scopeOf = (source: CardState, change?: number): Scope => ({
-    cards: views,
+  const scopeOf = (source: CardState, change?: number, withDestroyed = false): Scope => ({
+    cards: withDestroyed ? views : views.filter((v) => !(stateOf.get(v) as CardState).destroyed),
     source: source.view,
     players: { player: playerView(players.player), enemy: playerView(players.enemy) },
     random: rng,
@@ -613,6 +634,7 @@ export function simulateFight(input: FightInput): FightResult {
       const adds = new Map<CardState, Record<string, number>>();
       const multiplies = new Map<CardState, Record<string, number>>();
       for (const aura of cardAuras) {
+        if (aura.source.destroyed) continue;
         const scope = scopeOf(aura.source);
         if (!prerequisitesHold(aura.prerequisites, scope)) continue;
         const value = resolveValue(aura.action.Value, scope) ?? 0;
@@ -632,6 +654,8 @@ export function simulateFight(input: FightInput): FightResult {
       }
       let changed = false;
       for (const state of cards) {
+        // A Destroyed Item keeps the attributes it had, so "when this is destroyed" reads them (assumed).
+        if (state.destroyed) continue;
         const next = withModifiers(state);
         for (const [attribute, value] of Object.entries(adds.get(state) ?? {})) {
           next[attribute] = (next[attribute] ?? ATTRIBUTE_DEFAULTS[attribute] ?? 0) + value;
@@ -727,6 +751,31 @@ export function simulateFight(input: FightInput): FightResult {
     return attribute ? (source.view.attributes[attribute] ?? 1) : 1;
   };
 
+  /**
+   * The cards an action picks. "All Items to the left/right" with a count of its own (`TargetCount` or a `*Targets`
+   * attribute) takes only the nearest that many (data: Tractor Beam, "Destroy the next item to the right").
+   */
+  const targetsOf = (
+    source: CardState,
+    action: Json,
+    scope: Scope,
+    eligible?: (card: CardView) => boolean,
+  ): CardView[] => {
+    const count = countOf(source, action, scope);
+    const target = (action.Target ?? {}) as Json;
+    const mode = String(target.TargetMode);
+    const attribute = TARGETS_BY_ACTION[String(action.$type)];
+    const counted = action.TargetCount != null || (attribute !== undefined && attribute in source.view.attributes);
+    if (target.$type !== 'TTargetCardPositional' || !counted || (mode !== 'AllLeftCards' && mode !== 'AllRightCards'))
+      return pickCards(action.Target, scope, count, eligible);
+    // The nearest that many first; one the action can't affect is still the one it reaches (assumed).
+    const distance = (v: CardView) => Math.abs(v.socket - source.view.socket);
+    return pickCards(action.Target, scope, count)
+      .sort((a, b) => distance(a) - distance(b))
+      .slice(0, Math.max(0, Math.floor(count)))
+      .filter((v) => eligible === undefined || eligible(v));
+  };
+
   const apply = (
     source: CardState,
     action: Json,
@@ -753,7 +802,7 @@ export function simulateFight(input: FightInput): FightResult {
         type === 'TActionCardFlyingStart'
           ? (v: CardView) => !((stateOf.get(v) as CardState).flyingUntil > t)
           : undefined;
-      for (const view of pickCards(action.Target, scope, countOf(source, action, scope), grounded)) {
+      for (const view of targetsOf(source, action, scope, grounded)) {
         const target = stateOf.get(view) as CardState;
         const airborne = target.flyingUntil > t;
         const takeOff = type === 'TActionCardFlyingStart' || (type === 'TActionCardFlyingToggle' && !airborne);
@@ -771,12 +820,32 @@ export function simulateFight(input: FightInput): FightResult {
       const until =
         duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
       const attribute = String(action.AttributeType);
-      for (const view of pickCards(action.Target, scope, countOf(source, action, scope))) {
+      for (const view of targetsOf(source, action, scope)) {
         const target = stateOf.get(view) as CardState;
         target.modifiers.push({ attribute, operation: String(action.Operation), value: amount, until });
         events.push({ t, kind: 'modify', by: source.side, cardKey, target: target.card.key, amount });
       }
       applyAuras();
+      return;
+    }
+    if (type === DESTROY) {
+      // Only Items not Destroyed and not immune can be Destroyed (data: Radiant's `DestroyImmunity`).
+      const breakable = (v: CardView) => (v.attributes.DestroyImmunity ?? 0) <= 0;
+      for (const view of targetsOf(source, action, scope, breakable)) {
+        destroy(stateOf.get(view) as CardState, source, t);
+      }
+      return;
+    }
+    if (type === REPAIR) {
+      const repairScope = scopeOf(source, change, true);
+      const broken = (v: CardView) => (stateOf.get(v) as CardState).destroyed;
+      for (const view of targetsOf(source, action, repairScope, broken)) {
+        const target = stateOf.get(view) as CardState;
+        target.destroyed = false;
+        target.charge = 0;
+        events.push({ t, kind: 'repair', by: source.side, cardKey, target: target.card.key, amount: 1 });
+        applyAuras();
+      }
       return;
     }
     if (CARD_ACTIONS.has(type)) {
@@ -793,12 +862,19 @@ export function simulateFight(input: FightInput): FightResult {
         type === 'TActionCardHaste' || type === 'TActionCardSlow'
           ? (v: CardView) => cooldownOf(v.attributes) > 0
           : undefined;
-      const picked = pickCards(action.Target, scope, countOf(source, action, scope), timed);
+      const picked = targetsOf(source, action, scope, timed);
       for (const view of picked) {
         const target = stateOf.get(view) as CardState;
-        // A Flying Item takes Freeze and Slow for half as long (researched), judged when they land (assumed).
-        const lasting =
-          target.flyingUntil > t && (type === 'TActionCardFreeze' || type === 'TActionCardSlow') ? amount / 2 : amount;
+        // A Flying Item takes Freeze and Slow for half as long (researched), judged when they land (assumed), and
+        // `PercentFreezeReduction` and `PercentSlowReduction` shorten them further (data: Radiant has 100 of each).
+        const reduction =
+          type === 'TActionCardFreeze'
+            ? (target.view.attributes.PercentFreezeReduction ?? 0)
+            : type === 'TActionCardSlow'
+              ? (target.view.attributes.PercentSlowReduction ?? 0)
+              : 0;
+        const flying = target.flyingUntil > t && (type === 'TActionCardFreeze' || type === 'TActionCardSlow');
+        const lasting = Math.max(0, amount * (1 - Math.min(100, reduction) / 100)) * (flying ? 0.5 : 1);
         events.push({ t, kind, by: source.side, cardKey, target: target.card.key, amount: lasting });
         // A new Haste or Slow adds to the time left (bazaardb); a new Freeze keeps the later end (assumed).
         if (type === 'TActionCardHaste') target.hasteUntil = Math.max(target.hasteUntil, t) + amount;
@@ -872,6 +948,8 @@ export function simulateFight(input: FightInput): FightResult {
     ability?: Ability;
     crit?: boolean;
     change?: number;
+    /** "When this is destroyed" goes off even though its Item is gone by then. */
+    lastWish?: boolean;
   }
   const pending: Pending[] = [];
   /** When each triggered ability may go off again, per lane: one lane, or one per Item for attribute changes. */
@@ -901,7 +979,14 @@ export function simulateFight(input: FightInput): FightResult {
     }
     if (trigger.$type !== type) return false;
     if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
-    const scope = scopeOf(listener, change?.amount);
+    const scope = scopeOf(listener, change?.amount, DESTROY_TRIGGERS.has(type));
+    // For a Destroy, the actor is the Destroyed Item and the target its destroyer, which `Source` can ask about.
+    if ((type === BEFORE_DESTROYED || type === CARD_DISABLED) && trigger.Source != null) {
+      if (!target?.card || !pickCards(trigger.Source, scope, Number.POSITIVE_INFINITY).includes(target.card.view)) {
+        return false;
+      }
+      return actor !== null && pickCards(trigger.Subject, scope, Number.POSITIVE_INFINITY).includes(actor.view);
+    }
     if (type === ENRAGED || type === ENRAGE_ENDED) {
       return target?.side !== undefined && pickPlayers(trigger.Subject, scope, 'Self').includes(target.side);
     }
@@ -935,6 +1020,7 @@ export function simulateFight(input: FightInput): FightResult {
     change?: Change,
   ): void {
     for (const listener of listeners) {
+      if (listener.state.destroyed) continue;
       if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change)) continue;
       // Every effect has a 0.25 s internal cooldown: set off again sooner, it queues. An attribute change set off by
       // different Items is exempt, so each Item gets its own lane (bazaardb).
@@ -957,8 +1043,28 @@ export function simulateFight(input: FightInput): FightResult {
       }
       lanes.set(lane, at + constants.effectDelayMs);
       readyAt.set(listener, lanes);
-      pending.push({ at, source: listener.state, ability: listener.ability, change: change?.amount });
+      pending.push({
+        at,
+        source: listener.state,
+        ability: listener.ability,
+        change: change?.amount,
+        lastWish: type === BEFORE_DESTROYED,
+      });
     }
+  }
+
+  /**
+   * Destroys an Item: "when this is destroyed" first, then it stops for the rest of the Fight unless Repaired, then
+   * "when one of your Items is destroyed" and "when you destroy".
+   */
+  function destroy(target: CardState, by: CardState, t: number): void {
+    emit(BEFORE_DESTROYED, target, t, { card: by });
+    target.destroyed = true;
+    target.charge = 0;
+    events.push({ t, kind: 'destroy', by: by.side, cardKey: by.card.key, target: target.card.key, amount: 1 });
+    applyAuras();
+    emit(CARD_DISABLED, target, t, { card: by });
+    emit(PERFORMED_DESTRUCTION, by, t, { card: target });
   }
 
   /** Tells triggers that a player's Health, Shield, Burn or Poison went up or down, and which Item did it, if any. */
@@ -1039,6 +1145,10 @@ export function simulateFight(input: FightInput): FightResult {
     pending.sort((a, b) => a.at - b.at);
     while (pending.length > 0 && (pending[0] as Pending).at <= t) {
       const effect = pending.shift() as Pending;
+      if (effect.source.destroyed && !effect.lastWish) {
+        pending.sort((a, b) => a.at - b.at);
+        continue;
+      }
       if (!effect.ability) use(effect.source, t);
       else if (effect.crit !== undefined) {
         apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t, effect.change);
@@ -1106,7 +1216,7 @@ export function simulateFight(input: FightInput): FightResult {
     //    waits, even when Charge filled it, and fires in the first step after its Freeze ends.
     for (const state of cards) {
       const cooldown = cooldownOf(state.view.attributes);
-      if (cooldown <= 0) continue;
+      if (cooldown <= 0 || state.destroyed) continue;
       const from = t - STEP_MS;
       const frozen = from < state.freezeUntil;
       const speed = frozen ? 0 : (from < state.hasteUntil ? 2 : 1) * (from < state.slowUntil ? 0.5 : 1);

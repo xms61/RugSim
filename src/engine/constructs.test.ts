@@ -387,7 +387,7 @@ describe('aura edge cases', () => {
       abilities: {
         '0': {
           Id: '0',
-          Trigger: { $type: 'TTriggerOnBeforeCardDestroyed' },
+          Trigger: { $type: 'TTriggerOnCardAttributeChanged' },
           Action: { $type: 'TActionPlayerDamage', Target: opponent },
         },
       },
