@@ -67,6 +67,9 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | That 5% is of the Heal's amount, rounded down, so a Heal at full Health still removes Burn and Poison | assumed |
 | "When you Heal" triggers react only to Heals, not to Regen ticks or Lifesteal | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Gaining max Health in a Fight raises current Health by the same amount; an aura raising max Health applies before the Fight starts | [bazaardb](https://bazaardb.gg/docs/mechanics), assumed (auras) |
+| Losing max Health in a Fight brings Health above the new max down to it, and no lower; max Health never goes below 0 | assumed |
+| "You take no damage for N seconds" is a timed `PercentDamageReduction` of 100 on the player. While it lasts, its share of every hit is stopped before Shield: Damage, Burn and Poison ticks and the sandstorm. What it stops counts as no damage dealt. Reductions add up to at most 100% | data (Invulnerability Potion, Button Shield, Memento Mori), assumed (Burn, Poison and the sandstorm, and stacking) |
+| Gold and Income changes do nothing in a Fight: nothing in it reads them, and a condition on Gold is reported. Other player attributes an effect changes, a timed max Health change, and `Multiply` are reported | assumed |
 | Lifesteal heals the attacker by the damage it deals | assumed |
 | An effect's amount never goes below 0, even after attribute changes take more than it had; attributes that aren't amounts, such as `FlatCooldownReduction`, may go negative | assumed |
 
@@ -95,7 +98,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A named Item that has since been Destroyed can't be targeted, except by Repair, and a value read from it gives its `DefaultValue` | assumed |
 | A trigger's own `Subject` can name the Item that set it off, with conditions on it ("when any non-Weapon Item is used") | data (Assault Focus) |
 | Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
-| "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, and Rage spent on Enraging. Max Health, Tempo, Gold and Level changes are reported, not simulated | assumed |
+| "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, Rage spent on Enraging, and max Health gained or lost (with the Health that comes or goes with it). Tempo, Gold and Level changes are reported, not simulated | assumed |
 
 ## Flying
 | Rule | Source |

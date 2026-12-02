@@ -81,6 +81,7 @@ export interface FightInput {
 
 export interface SideState {
   health: number;
+  maxHealth: number;
   shield: number;
   burn: number;
   poison: number;
@@ -145,7 +146,8 @@ export type EventKind =
   | 'enrage'
   | 'enrageEnd'
   | 'destroy'
-  | 'repair';
+  | 'repair'
+  | 'maxHealth';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -197,6 +199,12 @@ const CRITTABLE = new Set([
 ]);
 const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply']);
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
+const PLAYER_MODIFY = 'TActionPlayerModifyAttribute';
+/**
+ * The player attributes an effect may change in a Fight. Gold and Income are the run's economy: a Fight never reads
+ * them (a condition on Gold is reported), so changing them changes nothing here.
+ */
+const PLAYER_MODIFIABLE = new Set(['HealthMax', 'PercentDamageReduction', 'Gold', 'Income']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
 /** "Destroy" in the game's text. */
@@ -217,7 +225,7 @@ const FLIGHT_OR_DESTROYED = new Set([
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
-const TRACKED_PLAYER_CHANGES = new Set(['Health', 'Shield', 'Burn', 'Poison', 'Rage']);
+const TRACKED_PLAYER_CHANGES = new Set(['Health', 'HealthMax', 'Shield', 'Burn', 'Poison', 'Rage']);
 const ENRAGED = 'TTriggerOnPlayerEnraged';
 const ENRAGE_ENDED = 'TTriggerOnPlayerEnrageEnded';
 /** Player attributes that auras set before the Fight starts. */
@@ -360,6 +368,8 @@ interface Player {
   enraged: boolean;
   /** When the current Enrage ends. */
   enragedUntil: number;
+  /** "You take no damage" and the like: percent of each hit stopped, until when. */
+  reductions: { percent: number; until: number }[];
 }
 
 /** mulberry32: small, fast and seedable, so a Fight replays exactly. */
@@ -496,8 +506,20 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
   const cardTargeted = CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY;
-  if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR) {
+  if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR && type !== PLAYER_MODIFY) {
     return `action ${type} is not simulated yet`;
+  }
+  if (type === PLAYER_MODIFY) {
+    const attribute = String(action.AttributeType);
+    if (!PLAYER_MODIFIABLE.has(attribute)) return `changing player attribute ${attribute} is not simulated yet`;
+    if (action.Operation !== 'Add' && action.Operation !== 'Subtract')
+      return `change operation ${String(action.Operation)} is not simulated yet`;
+    const duration = action.Duration as Json | null | undefined;
+    const timed = duration?.$type === 'TCombatDuration';
+    if (duration && !timed && !LASTING_DURATIONS.has(String(duration.DurationType)))
+      return `duration ${String(duration.DurationType ?? duration.$type)} is not simulated yet`;
+    // Only a reduction is timed in the data; a timed max Health change would need to be undone.
+    if (timed && attribute !== 'PercentDamageReduction') return `a timed change to ${attribute} is not simulated yet`;
   }
   if (type === MODIFY || type === 'TActionCardFlyingStart') {
     const duration = action.Duration as Json | null | undefined;
@@ -835,9 +857,12 @@ export function simulateFight(input: FightInput): FightResult {
    * Damage that Shield can absorb, each point of Shield taking `perShield` of it; Health may go below 0 until the end
    * of the step.
    */
-  const hit = (side: Side, amount: number, blockable: boolean, t: number, perShield = 1, by?: CardState) => {
+  const hit = (side: Side, amount: number, blockable: boolean, t: number, perShield = 1, by?: CardState): number => {
     const target = players[side];
-    let rest = amount;
+    // A reduction stops its share of every hit, before Shield (assumed for Burn, Poison and the sandstorm).
+    const reduction = target.reductions.reduce((sum, r) => (r.until > t ? sum + r.percent : sum), 0);
+    const landed = amount * (1 - Math.min(100, Math.max(0, reduction)) / 100);
+    let rest = landed;
     if (blockable) {
       const absorbed = Math.min(target.shield * perShield, rest);
       target.shield -= absorbed / perShield;
@@ -846,6 +871,7 @@ export function simulateFight(input: FightInput): FightResult {
     }
     target.health -= rest;
     playerChanged(side, 'Health', 'Loss', rest, t, by);
+    return landed;
   };
 
   const amountOf = (source: CardState, action: Json, scope: Scope): number => {
@@ -1007,17 +1033,41 @@ export function simulateFight(input: FightInput): FightResult {
       }
       return;
     }
+    if (type === PLAYER_MODIFY) {
+      const attribute = String(action.AttributeType);
+      const signed = action.Operation === 'Subtract' ? -amount : amount;
+      for (const side of pickPlayers(action.Target, scope, 'Self')) {
+        const p = players[side];
+        if (attribute === 'PercentDamageReduction') {
+          const duration = action.Duration as Json | null | undefined;
+          const until =
+            duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
+          p.reductions.push({ percent: signed, until });
+        } else if (attribute === 'HealthMax') {
+          // A gain raises current Health by as much (bazaardb); a loss brings Health above it down to it (assumed).
+          const before = p.health;
+          const next = Math.max(0, p.maxHealth + signed);
+          const change = next - p.maxHealth;
+          p.maxHealth = next;
+          p.health = change > 0 ? p.health + change : Math.min(p.health, next);
+          events.push({ t, kind: 'maxHealth', by: source.side, cardKey, target: side, amount: change });
+          playerChanged(side, 'HealthMax', change > 0 ? 'Gain' : 'Loss', Math.abs(change), t, source);
+          playerChanged(side, 'Health', p.health > before ? 'Gain' : 'Loss', Math.abs(p.health - before), t, source);
+        }
+      }
+      return;
+    }
     for (const side of pickPlayers(action.Target, scope, OFFENSIVE.has(type) ? 'Opponent' : 'Self')) {
       const target = players[side];
       const event = (kind: EventKind, value: number) =>
         events.push({ t, kind, by: source.side, cardKey, target: side, amount: value, crit });
       const performed = PERFORMED_TRIGGER[type];
       if (type === 'TActionPlayerDamage') {
-        hit(side, amount, true, t, 1, source);
-        event('damage', amount);
+        const landed = hit(side, amount, true, t, 1, source);
+        event('damage', landed);
         if (side !== source.side) {
-          stats.damage += amount;
-          dealt[source.side].damage += amount;
+          stats.damage += landed;
+          dealt[source.side].damage += landed;
         }
       } else if (type === 'TActionPlayerBurnApply') {
         addToStack(target.burn, amount, cardKey);
@@ -1484,9 +1534,9 @@ export function simulateFight(input: FightInput): FightResult {
       const by = other(side);
       if (t % BURN_TICK_MS === 0 && p.burn.total > 0) {
         const amount = p.burn.total;
-        hit(side, amount, true, t, BURN_PER_SHIELD);
-        events.push({ t, kind: 'burnTick', by, target: side, amount });
-        credit(p.burn, amount, (source, share) => {
+        const landed = hit(side, amount, true, t, BURN_PER_SHIELD);
+        events.push({ t, kind: 'burnTick', by, target: side, amount: landed });
+        credit(p.burn, landed, (source, share) => {
           const stats = byCard[source];
           if (!stats || stats.side === side) return;
           stats.burn += share;
@@ -1499,9 +1549,9 @@ export function simulateFight(input: FightInput): FightResult {
       if (t % SECOND_MS === 0) {
         if (p.poison.total > 0) {
           const amount = p.poison.total;
-          hit(side, amount, false, t);
-          events.push({ t, kind: 'poisonTick', by, target: side, amount });
-          credit(p.poison, amount, (source, share) => {
+          const landed = hit(side, amount, false, t);
+          events.push({ t, kind: 'poisonTick', by, target: side, amount: landed });
+          credit(p.poison, landed, (source, share) => {
             const stats = byCard[source];
             if (!stats || stats.side === side) return;
             stats.poison += share;
@@ -1523,9 +1573,9 @@ export function simulateFight(input: FightInput): FightResult {
           ? storm.baseDamage
           : storm.baseDamage + storm.damageIncrement * (stormTicks - flatStormHits + 1);
       for (const side of ['player', 'enemy'] as const) {
-        hit(side, damage, true, t);
-        dealt[other(side)].storm += damage;
-        events.push({ t, kind: 'storm', by: 'storm', target: side, amount: damage });
+        const landed = hit(side, damage, true, t);
+        dealt[other(side)].storm += landed;
+        events.push({ t, kind: 'storm', by: 'storm', target: side, amount: landed });
       }
       stormNext += Math.max(storm.tickFloorMs, storm.baseTickMs - storm.tickDecrementMs * stormTicks);
       stormTicks += 1;
@@ -1575,6 +1625,7 @@ function newPlayer(fighter: Fighter): Player {
     enragedDurationMax: fighter.enragedDurationMs ?? ENRAGED_DURATION_MS,
     enraged: false,
     enragedUntil: 0,
+    reductions: [],
   };
 }
 
@@ -1585,6 +1636,7 @@ function emptyDealt(): Dealt {
 function view(p: Player): SideState {
   return {
     health: p.health,
+    maxHealth: p.maxHealth,
     shield: p.shield,
     burn: p.burn.total,
     poison: p.poison.total,
