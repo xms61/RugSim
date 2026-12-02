@@ -35,6 +35,8 @@ export interface Scope {
   source: CardView;
   players: Record<Side, PlayerView>;
   random: () => number;
+  /** How much a player attribute changed, for abilities triggered by that change. */
+  change?: number;
 }
 
 const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
@@ -122,6 +124,7 @@ const VALUES = new Set([
   'TReferenceValueCardCount',
   'TReferenceValueUniqueCardCount',
   'TReferenceValueCardAttributeAggregate',
+  'TReferenceValueAttributeChange',
 ]);
 
 const CARD_TARGETS = new Set(['TTargetCardSelf', 'TTargetCardRandom', 'TTargetCardSection', 'TTargetCardPositional']);
@@ -367,6 +370,10 @@ export function resolveValue(value: unknown, scope: Scope): number | null {
       break;
     case 'TReferenceValueUniqueCardCount':
       amount = new Set(pickCards(v.Target, scope, Number.POSITIVE_INFINITY).map((c) => c.templateId)).size;
+      break;
+    case 'TReferenceValueAttributeChange':
+      if (scope.change === undefined) return null;
+      amount = scope.change;
       break;
     case 'TReferenceValuePlayerAttribute': {
       const [side] = pickPlayers(v.Target, scope, 'Self');

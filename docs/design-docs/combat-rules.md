@@ -31,7 +31,7 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | An Item "can crit" (`TCardConditionalCanCrit`) when one of its abilities deals Damage, Burn, Poison or Shield, the effects a crit multiplies | assumed |
 | Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
 | An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
-| A triggered ability (when an Item is used, crits or performs an effect, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item, doesn't repeat for multicast, and rolls its own crit against its Item's `CritChance` | assumed |
+| A triggered ability (when an Item is used, crits or performs an effect, when a player's Health, Shield, Burn or Poison changes, or when the Fight starts) applies in the same moment, once: it isn't a use of its Item, doesn't repeat for multicast, and rolls its own crit against its Item's `CritChance` | assumed |
 | "When the Fight starts" abilities with a `CombatType` fire only in that kind of Fight; RugSim's Fights against Archetypes and Monsters are PVE | data (CombatType), assumed (PVE) |
 | When triggered abilities keep setting each other off, the engine stops after 200 in one moment and reports it | assumed |
 | A "performed" trigger fires once for each target of the action (an Item that Slows two Items sets off "when you Slow" twice), and fires even when the effect came to 0, such as a Heal at full Health | assumed |
@@ -45,6 +45,8 @@ The fight engine needs rules that no file in the game's data holds ([Not in the 
 | Items start and stop Flying only through abilities (`TActionCardFlyingStart`, `FlyingStop`, `FlyingToggle`); no shop Item starts the Fight Flying | data |
 | A flight lasts until something stops it, or for its `DurationInMs`; starting a Flying Item again keeps the longer flight, and toggling stops a Flying Item and starts a grounded one | assumed |
 | "Started Flying" and "stopped Flying" triggers fire only when an Item actually changes state, including when a timed flight ends; conditions see a Flying Item as `Flying` 1 | assumed |
+| "When a player's attribute changes" triggers fire for Health, Shield, Burn and Poison, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, and Burn decaying. Max Health, Rage, Tempo, Gold and Level changes are reported, not simulated | assumed |
+| Abilities set off by a Burn, Poison or Regen tick or by the sandstorm resolve in the same moment, before anyone is checked for 0 Health | assumed |
 | Whether a Freeze or Slow is halved is decided when it lands: an Item that takes off while Frozen keeps the full Freeze, and one that lands mid-Freeze keeps the halved one | assumed |
 | Rage is a player attribute that abilities add to; at `RageMax` the player is Enraged for `EnragedDurationMax` ms, then Rage starts again from 0 | researched ([Mobalytics](https://mobalytics.gg/blog/the-bazaar/keywords-and-terms/)), data (the attributes, on every Monster) |
 | Being Enraged has no effect of its own; abilities react to it (`TTriggerOnPlayerEnraged`, conditions on `Enraged`) | researched, data |

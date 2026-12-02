@@ -179,6 +179,9 @@ const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TAc
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
 const MODIFY = 'TActionCardModifyAttribute';
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
+const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
+/** Player attributes whose changes in a Fight the engine reports to triggers. */
+const TRACKED_PLAYER_CHANGES = new Set(['Health', 'Shield', 'Burn', 'Poison']);
 const TRIGGER_CAP_PER_STEP = 200;
 /** The trigger that fires when a card performs each action. */
 const PERFORMED_TRIGGER: Readonly<Record<string, string>> = {
@@ -201,6 +204,7 @@ const TRIGGERS = new Set([
   'TTriggerOnFightStarted',
   'TTriggerOnCardStartedFlying',
   'TTriggerOnCardStoppedFlying',
+  'TTriggerOnPlayerAttributeChanged',
   'TTriggerOr',
   ...Object.values(PERFORMED_TRIGGER),
 ]);
@@ -309,16 +313,41 @@ function triggerProblem(trigger: unknown): string | null {
     const inner = Array.isArray(t.Triggers) ? t.Triggers : [];
     return inner.length === 0 ? 'an empty or-trigger is not simulated yet' : firstProblem(...inner.map(triggerProblem));
   }
+  if (type === PLAYER_CHANGED) {
+    if (t.Source != null) return 'trigger sources are not simulated yet';
+    if (!TRACKED_PLAYER_CHANGES.has(String(t.AttributeType))) {
+      return `player attribute ${String(t.AttributeType)} is not simulated yet`;
+    }
+    if (t.ChangeType !== 'Gain' && t.ChangeType !== 'Loss')
+      return `change type ${String(t.ChangeType)} is not simulated yet`;
+    return targetProblem(t.Subject, false);
+  }
   return firstProblem(
     targetProblem(t.Subject, true),
     t.Target != null ? targetProblem(t.Target, CARD_PERFORMED.has(type)) : null,
   );
 }
 
+const CHANGE_VALUE = 'TReferenceValueAttributeChange';
+const CHANGE_OUTSIDE_TRIGGER = 'the amount that changed is only known to a player-change trigger';
+
+/** Whether a piece of ability or aura JSON reads the amount a player attribute changed by. */
+function readsChange(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(readsChange);
+  if (node === null || typeof node !== 'object') return false;
+  const json = node as Json;
+  return json.$type === CHANGE_VALUE || Object.values(json).some(readsChange);
+}
+
 /** Why the engine can't run an ability yet, or null when it can. */
 function abilityProblem(ability: Json, attributes: Readonly<Record<string, number>>): string | null {
   const triggerIssue = triggerProblem(ability.Trigger);
   if (triggerIssue) return triggerIssue;
+  // Only a player-change trigger sets the amount; anywhere else it would silently read as 0.
+  const trigger = ability.Trigger as Json | null | undefined;
+  if (trigger?.$type !== PLAYER_CHANGED && readsChange([ability.Trigger, ability.Action, ability.Prerequisites])) {
+    return CHANGE_OUTSIDE_TRIGGER;
+  }
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
   if (!PLAYER_ACTIONS.has(type) && !CARD_ACTIONS.has(type) && type !== MODIFY && !FLYING_ACTIONS.has(type)) {
@@ -357,6 +386,7 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
 
 /** Why the engine can't run an aura yet, or null when it can. */
 function auraProblem(aura: Json): string | null {
+  if (readsChange(aura)) return CHANGE_OUTSIDE_TRIGGER;
   const action = (aura.Action ?? {}) as Json;
   const type = String(action.$type);
   const target = action.Target as Json | null | undefined;
@@ -507,11 +537,12 @@ export function simulateFight(input: FightInput): FightResult {
   const stateOf = new Map(cards.map((state) => [state.view, state]));
   const views = cards.map((state) => state.view);
 
-  const scopeOf = (source: CardState): Scope => ({
+  const scopeOf = (source: CardState, change?: number): Scope => ({
     cards: views,
     source: source.view,
     players: { player: playerView(players.player), enemy: playerView(players.enemy) },
     random: rng,
+    change,
   });
 
   let unsettledReported = false;
@@ -616,14 +647,17 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   /** Damage that Shield can absorb; Health may go below 0 until the end of the step. */
-  const hit = (target: Player, amount: number, blockable: boolean) => {
+  const hit = (side: Side, amount: number, blockable: boolean, t: number) => {
+    const target = players[side];
     let rest = amount;
     if (blockable) {
       const absorbed = Math.min(target.shield, rest);
       target.shield -= absorbed;
       rest -= absorbed;
+      playerChanged(side, 'Shield', 'Loss', absorbed, t);
     }
     target.health -= rest;
+    playerChanged(side, 'Health', 'Loss', rest, t);
   };
 
   const amountOf = (source: CardState, action: Json, scope: Scope): number => {
@@ -639,8 +673,15 @@ export function simulateFight(input: FightInput): FightResult {
     return attribute ? (source.view.attributes[attribute] ?? 1) : 1;
   };
 
-  const apply = (source: CardState, action: Json, prerequisites: unknown, crit: boolean, t: number) => {
-    const scope = scopeOf(source);
+  const apply = (
+    source: CardState,
+    action: Json,
+    prerequisites: unknown,
+    crit: boolean,
+    t: number,
+    change?: number,
+  ) => {
+    const scope = scopeOf(source, change);
     if (!prerequisitesHold(prerequisites, scope)) return;
     const type = String(action.$type);
     // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
@@ -709,7 +750,7 @@ export function simulateFight(input: FightInput): FightResult {
         events.push({ t, kind, by: source.side, cardKey, target: side, amount: value, crit });
       const performed = PERFORMED_TRIGGER[type];
       if (type === 'TActionPlayerDamage') {
-        hit(target, amount, true);
+        hit(side, amount, true, t);
         event('damage', amount);
         if (side !== source.side) {
           stats.damage += amount;
@@ -718,18 +759,22 @@ export function simulateFight(input: FightInput): FightResult {
       } else if (type === 'TActionPlayerBurnApply') {
         addToStack(target.burn, amount, cardKey);
         event('burn', amount);
+        playerChanged(side, 'Burn', 'Gain', amount, t);
       } else if (type === 'TActionPlayerPoisonApply') {
         addToStack(target.poison, amount, cardKey);
         event('poison', amount);
+        playerChanged(side, 'Poison', 'Gain', amount, t);
       } else if (type === 'TActionPlayerShieldApply') {
         event('shield', amount);
         target.shield += amount;
         stats.shield += amount;
+        playerChanged(side, 'Shield', 'Gain', amount, t);
       } else if (type === 'TActionPlayerHeal') {
         const healed = Math.max(0, Math.min(amount, target.maxHealth - target.health));
         target.health += healed;
         stats.heal += healed;
         event('heal', healed);
+        playerChanged(side, 'Health', 'Gain', healed, t);
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
         target.regen += amount;
@@ -739,7 +784,13 @@ export function simulateFight(input: FightInput): FightResult {
     }
   };
 
-  const pending: { at: number; source: CardState; ability: Ability; crit: boolean }[] = [];
+  const pending: { at: number; source: CardState; ability: Ability; crit: boolean; change?: number }[] = [];
+
+  interface Change {
+    attribute: string;
+    kind: 'Gain' | 'Loss';
+    amount: number;
+  }
   let triggersThisStep = 0;
   let loopReported = false;
 
@@ -749,14 +800,24 @@ export function simulateFight(input: FightInput): FightResult {
     actor: CardState | null,
     target: { card?: CardState; side?: Side } | undefined,
     listener: CardState,
+    change?: Change,
   ): boolean => {
     if (trigger.$type === 'TTriggerOr') {
       const inner = Array.isArray(trigger.Triggers) ? (trigger.Triggers as Json[]) : [];
-      return inner.some((t) => matchesTrigger(t, type, actor, target, listener));
+      return inner.some((t) => matchesTrigger(t, type, actor, target, listener, change));
     }
     if (trigger.$type !== type) return false;
     if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
-    const scope = scopeOf(listener);
+    const scope = scopeOf(listener, change?.amount);
+    if (type === PLAYER_CHANGED) {
+      return (
+        change !== undefined &&
+        target?.side !== undefined &&
+        trigger.AttributeType === change.attribute &&
+        trigger.ChangeType === change.kind &&
+        pickPlayers(trigger.Subject, scope, 'Self').includes(target.side)
+      );
+    }
     if (actor) {
       const subjects = trigger.Subject ? pickCards(trigger.Subject, scope, Number.POSITIVE_INFINITY) : [listener.view];
       if (!subjects.includes(actor.view)) return false;
@@ -770,9 +831,15 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   /** Schedules, for now, every triggered ability listening for this happening. */
-  function emit(type: string, actor: CardState | null, t: number, target?: { card?: CardState; side?: Side }): void {
+  function emit(
+    type: string,
+    actor: CardState | null,
+    t: number,
+    target?: { card?: CardState; side?: Side },
+    change?: Change,
+  ): void {
     for (const listener of listeners) {
-      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state)) continue;
+      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change)) continue;
       triggersThisStep += 1;
       if (triggersThisStep > TRIGGER_CAP_PER_STEP) {
         if (!loopReported) {
@@ -787,9 +854,14 @@ export function simulateFight(input: FightInput): FightResult {
       }
       const crit = rng() * 100 < (listener.state.view.attributes.CritChance ?? 0);
       if (crit) (byCard[listener.state.card.key] as CardStats).crits += 1;
-      pending.push({ at: t, source: listener.state, ability: listener.ability, crit });
+      pending.push({ at: t, source: listener.state, ability: listener.ability, crit, change: change?.amount });
       if (crit) emit('TTriggerOnCardCritted', listener.state, t);
     }
+  }
+
+  /** Tells triggers that a player's Health, Shield, Burn or Poison went up or down. */
+  function playerChanged(side: Side, attribute: string, kind: 'Gain' | 'Loss', amount: number, t: number): void {
+    if (amount > 0) emit(PLAYER_CHANGED, null, t, { side }, { attribute, kind, amount });
   }
 
   function startedFlying(target: CardState, source: CardState, t: number): void {
@@ -817,7 +889,7 @@ export function simulateFight(input: FightInput): FightResult {
     pending.sort((a, b) => a.at - b.at);
     while (pending.length > 0 && (pending[0] as (typeof pending)[number]).at <= t) {
       const effect = pending.shift() as (typeof pending)[number];
-      apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t);
+      apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t, effect.change);
       pending.sort((a, b) => a.at - b.at);
     }
   };
@@ -880,7 +952,7 @@ export function simulateFight(input: FightInput): FightResult {
       const by = other(side);
       if (t % BURN_TICK_MS === 0 && p.burn.total > 0) {
         const amount = p.burn.total;
-        hit(p, amount, true);
+        hit(side, amount, true, t);
         events.push({ t, kind: 'burnTick', by, target: side, amount });
         credit(p.burn, amount, (source, share) => {
           const stats = byCard[source];
@@ -890,11 +962,12 @@ export function simulateFight(input: FightInput): FightResult {
         });
         const decay = Math.max(1, Math.round((amount * constants.burnDecrementPercent) / 100));
         scaleStack(p.burn, Math.max(0, amount - decay));
+        playerChanged(side, 'Burn', 'Loss', Math.min(decay, amount), t);
       }
       if (t % SECOND_MS === 0) {
         if (p.poison.total > 0) {
           const amount = p.poison.total;
-          hit(p, amount, false);
+          hit(side, amount, false, t);
           events.push({ t, kind: 'poisonTick', by, target: side, amount });
           credit(p.poison, amount, (source, share) => {
             const stats = byCard[source];
@@ -907,6 +980,7 @@ export function simulateFight(input: FightInput): FightResult {
           const healed = Math.max(0, Math.min(p.regen, p.maxHealth - p.health));
           p.health += healed;
           events.push({ t, kind: 'regenTick', by: side, target: side, amount: healed });
+          playerChanged(side, 'Health', 'Gain', healed, t);
         }
       }
     }
@@ -914,13 +988,15 @@ export function simulateFight(input: FightInput): FightResult {
     while (stormNext <= t) {
       const damage = storm.baseDamage + storm.damageIncrement * stormTicks;
       for (const side of ['player', 'enemy'] as const) {
-        hit(players[side], damage, true);
+        hit(side, damage, true, t);
         dealt[other(side)].storm += damage;
         events.push({ t, kind: 'storm', by: 'storm', target: side, amount: damage });
       }
       stormNext += Math.max(storm.tickFloorMs, storm.baseTickMs - storm.tickDecrementMs * stormTicks);
       stormTicks += 1;
     }
+    // What the ticks and the sandstorm set off resolves in the same moment.
+    settle(t);
     // 5. Someone down: a draw goes to the active player.
     const playerDown = players.player.health <= 0;
     const enemyDown = players.enemy.health <= 0;
