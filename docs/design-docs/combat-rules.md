@@ -41,7 +41,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A Multicast Item hits once per point of `Multicast`, 0.25 s (`CombatSimEffectDelay`) apart. Each hit is a use for "when you use an Item" triggers and rolls its own crit | [bazaardb](https://bazaardb.gg/docs/mechanics), data (the delay) |
 | A Multicast Item's later hits go off even if it is Frozen or Slowed in between | assumed |
 | Effects that use another Item fire it as if its cooldown had finished, once per point of its Multicast; they don't work on a Frozen Item | [bazaardb](https://bazaardb.gg/docs/mechanics) |
-| A use spends 1 Ammo whatever its Multicast; an Item without Ammo can't fire; Ammo refills after each Fight | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A use spends 1 Ammo whatever its Multicast; an Item without Ammo can't fire; Ammo refills after each Fight *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | An attribute a card doesn't list reads as its default: `Multicast` 1, everything else 0 | assumed |
 
 ## Crits

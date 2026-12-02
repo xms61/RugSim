@@ -97,6 +97,25 @@ describe('max Health', () => {
     expect(result.final.enemy.maxHealth).toBe(900);
     expect(result.final.enemy.health).toBe(900);
   });
+
+  it('tells "when you lose Max Health" and "when you lose Health" when it falls', () => {
+    const loses = (attribute: string) => ({
+      $type: 'TTriggerOnPlayerAttributeChanged',
+      Subject: me,
+      AttributeType: attribute,
+      ChangeType: 'Loss',
+      Source: null,
+    });
+    const watch = card('watch', 0, {}, [
+      { Trigger: loses('HealthMax'), Action: { $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(3) } },
+      { Trigger: loses('Health'), Action: { $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(5) } },
+    ]);
+    const shrink = card('shrink', 0, { CooldownMax: 1000 }, [
+      { Trigger: fired, Action: modify('HealthMax', 'Subtract', 100, opponent) },
+    ]);
+    const result = run([shrink], [watch], 1100);
+    expect(result.byCard.watch?.damage).toBe(8);
+  });
 });
 
 describe('"you take no damage"', () => {
@@ -112,15 +131,41 @@ describe('"you take no damage"', () => {
     expect(result.events.filter((e) => e.kind === 'damage').map((e) => e.amount)).toEqual([0, 10]);
   });
 
-  it('stops Burn ticks and the Shield they would use too (assumed)', () => {
+  it('stops Burn ticks before the Shield they would use, and credits none (assumed)', () => {
     const potion = card('potion', 0, {}, [
       { Trigger: started, Action: modify('PercentDamageReduction', 'Add', 100, me, forMs(1000)) },
+      { Trigger: started, Action: { $type: 'TActionPlayerShieldApply', Target: me, Value: fixed(5) } },
     ]);
     const torch = card('torch', 0, {}, [
       { Trigger: started, Action: { $type: 'TActionPlayerBurnApply', Target: opponent, Value: fixed(10) } },
     ]);
     const result = run([potion], [torch], 600);
     expect(result.final.player.health).toBe(1000);
+    expect(result.final.player.shield).toBe(5);
+    expect(result.byCard.torch?.burn).toBe(0);
+  });
+
+  it('stops Poison ticks, and credits none (assumed)', () => {
+    const potion = card('potion', 0, {}, [
+      { Trigger: started, Action: modify('PercentDamageReduction', 'Add', 100, me, forMs(1500)) },
+    ]);
+    const vial = card('vial', 0, {}, [
+      { Trigger: started, Action: { $type: 'TActionPlayerPoisonApply', Target: opponent, Value: fixed(10) } },
+    ]);
+    const result = run([potion], [vial], 1100);
+    expect(result.final.player.health).toBe(1000);
+    expect(result.byCard.vial?.poison).toBe(0);
+  });
+
+  it('stops the sandstorm, and credits none of it (assumed)', () => {
+    const charm = card('charm', 0, {}, [
+      { Trigger: started, Action: modify('PercentDamageReduction', 'Add', 100, me) },
+    ]);
+    const result = run([charm], [], 30200);
+    expect(result.final.player.health).toBe(1000);
+    expect(result.final.enemy.health).toBeLessThan(1000);
+    expect(result.dealtTotal.enemy.storm).toBe(0);
+    expect(result.dealtTotal.player.storm).toBeGreaterThan(0);
   });
 });
 
