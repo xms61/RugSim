@@ -157,6 +157,8 @@ const CARD_TARGETS = new Set([
   'TTargetCardTriggerTarget',
 ]);
 const POSITIONAL_MODES = new Set(['Neighbor', 'LeftCard', 'RightCard', 'AllLeftCards', 'AllRightCards']);
+/** Where a positional target counts from: the Item itself, or one of the Items its trigger named. */
+const ORIGINS = new Set(['Self', 'TriggerSource', 'TriggerTarget']);
 const PLAYER_TARGETS = new Set(['TTargetPlayerRelative', 'TTargetPlayerAbsolute', 'TTargetPlayer']);
 
 function list(value: unknown): Json[] {
@@ -214,6 +216,9 @@ export function targetProblem(target: unknown, forCards: boolean): string | null
   if (!(forCards ? CARD_TARGETS : PLAYER_TARGETS).has(kind)) return `target ${kind} is not simulated yet`;
   if (kind === 'TTargetCardPositional' && !POSITIONAL_MODES.has(String(t.TargetMode))) {
     return `positional target ${String(t.TargetMode)} is not simulated yet`;
+  }
+  if (kind === 'TTargetCardPositional' && t.Origin != null && !ORIGINS.has(String(t.Origin))) {
+    return `positional origin ${String(t.Origin)} is not simulated yet`;
   }
   if ((kind === 'TTargetCardSection' || kind === 'TTargetCardRandom') && t.TargetSection != null) {
     if (!SECTIONS.has(String(t.TargetSection))) return `section ${String(t.TargetSection)} is not simulated yet`;
@@ -319,6 +324,17 @@ export function pickPlayers(target: unknown, scope: Scope, fallback: 'Self' | 'O
 }
 
 /**
+ * The Item a positional target counts from: the source, or the Item its trigger named (data: Beast Call, "Haste a
+ * Friend and items adjacent to it"). Undefined when that Item is not there to count from.
+ */
+export function originOf(target: unknown, scope: Scope): CardView | undefined {
+  const origin = ((target ?? {}) as Json).Origin;
+  if (origin !== 'TriggerSource' && origin !== 'TriggerTarget') return scope.source;
+  const named = origin === 'TriggerSource' ? scope.triggerSource : scope.triggerTarget;
+  return named !== undefined && scope.cards.includes(named) ? named : undefined;
+}
+
+/**
  * The cards a card target picks; `count` limits a random pick, and `eligible` drops cards the action can't affect
  * before a random pick is drawn. Stash sections count as the Board in a Fight.
  */
@@ -340,10 +356,13 @@ export function pickCards(
   }
   const mine = scope.cards.filter((c) => c.side === source.side);
   if (kind === 'TTargetCardPositional') {
-    const start = source.socket;
-    const end = start + source.width;
-    const left = mine.filter((c) => c.socket + c.width === start);
-    const right = mine.filter((c) => c.socket === end);
+    const origin = originOf(t, scope);
+    if (origin === undefined) return [];
+    const theirs = scope.cards.filter((c) => c.side === origin.side);
+    const start = origin.socket;
+    const end = start + origin.width;
+    const left = theirs.filter((c) => c.socket + c.width === start);
+    const right = theirs.filter((c) => c.socket === end);
     const mode = String(t.TargetMode);
     const picked =
       mode === 'LeftCard'
@@ -353,9 +372,9 @@ export function pickCards(
           : mode === 'Neighbor'
             ? [...left, ...right]
             : mode === 'AllLeftCards'
-              ? mine.filter((c) => c.socket < start)
-              : mine.filter((c) => c.socket >= end);
-    return keep(t.IncludeOrigin === true ? [source, ...picked] : picked);
+              ? theirs.filter((c) => c.socket < start)
+              : theirs.filter((c) => c.socket >= end);
+    return keep(t.IncludeOrigin === true ? [origin, ...picked] : picked);
   }
   const section = String(t.TargetSection ?? 'OpponentHand');
   let pool: CardView[];
