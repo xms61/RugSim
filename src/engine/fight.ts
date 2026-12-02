@@ -206,6 +206,13 @@ const CARD_DISABLED = 'TTriggerOnCardDisabled';
 const PERFORMED_DESTRUCTION = 'TTriggerOnCardPerformedDestruction';
 /** Triggers about a Destroy, which see Destroyed Items and may say which Item destroyed (`Source`). */
 const DESTROY_TRIGGERS = new Set([BEFORE_DESTROYED, CARD_DISABLED, PERFORMED_DESTRUCTION]);
+/** Happenings whose actor is the Item they happened to. */
+const FLIGHT_OR_DESTROYED = new Set([
+  'TTriggerOnCardStartedFlying',
+  'TTriggerOnCardStoppedFlying',
+  BEFORE_DESTROYED,
+  CARD_DISABLED,
+]);
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
@@ -305,6 +312,12 @@ interface CardState {
   destroyed: boolean;
 }
 
+/** The Item that set a trigger off, and the Item it was about. */
+interface About {
+  source?: CardState;
+  target?: CardState;
+}
+
 interface Aura {
   source: CardState;
   action: Json;
@@ -394,6 +407,42 @@ function readsChange(node: unknown): boolean {
   return json.$type === CHANGE_VALUE || Object.values(json).some(readsChange);
 }
 
+/** Whether a piece of ability or aura JSON names a kind of card target. */
+function names(node: unknown, kind: string): boolean {
+  if (Array.isArray(node)) return node.some((n) => names(n, kind));
+  if (node === null || typeof node !== 'object') return false;
+  const json = node as Json;
+  return json.$type === kind || Object.values(json).some((n) => names(n, kind));
+}
+
+/** Triggers that know the Item that set them off, and the Item they were about. */
+const NAMES_SOURCE = new Set([
+  'TTriggerOnItemUsed',
+  'TTriggerOnCardCritted',
+  ...Object.values(PERFORMED_TRIGGER),
+  BEFORE_DESTROYED,
+  CARD_DISABLED,
+]);
+const NAMES_TARGET = new Set([
+  ...CARD_PERFORMED,
+  PERFORMED_DESTRUCTION,
+  'TTriggerOnCardStartedFlying',
+  'TTriggerOnCardStoppedFlying',
+  BEFORE_DESTROYED,
+  CARD_DISABLED,
+]);
+const SOURCE_UNKNOWN = 'the Item that set this off is only known to triggers that name one';
+const TARGET_UNKNOWN = 'the Item this was done to is only known to triggers that name one';
+
+/** Whether every way a trigger can go off names the Item `named` asks for. */
+function triggerNames(trigger: Json | null | undefined, named: ReadonlySet<string>): boolean {
+  if (trigger?.$type === 'TTriggerOr') {
+    const inner = Array.isArray(trigger.Triggers) ? (trigger.Triggers as Json[]) : [];
+    return inner.length > 0 && inner.every((t) => triggerNames(t, named));
+  }
+  return named.has(String(trigger?.$type));
+}
+
 /** Why the engine can't run an ability yet, or null when it can. */
 function abilityProblem(ability: Json, attributes: Readonly<Record<string, number>>): string | null {
   const triggerIssue = triggerProblem(ability.Trigger);
@@ -403,6 +452,10 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   if (trigger?.$type !== PLAYER_CHANGED && readsChange([ability.Trigger, ability.Action, ability.Prerequisites])) {
     return CHANGE_OUTSIDE_TRIGGER;
   }
+  // The trigger's Items, likewise, exist only for triggers that name them.
+  const body = [ability.Trigger, ability.Action, ability.Prerequisites];
+  if (names(body, 'TTargetCardTriggerSource') && !triggerNames(trigger, NAMES_SOURCE)) return SOURCE_UNKNOWN;
+  if (names(body, 'TTargetCardTriggerTarget') && !triggerNames(trigger, NAMES_TARGET)) return TARGET_UNKNOWN;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
   const cardTargeted = CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY;
@@ -443,6 +496,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
 /** Why the engine can't run an aura yet, or null when it can. */
 function auraProblem(aura: Json): string | null {
   if (readsChange(aura)) return CHANGE_OUTSIDE_TRIGGER;
+  if (names(aura, 'TTargetCardTriggerSource')) return SOURCE_UNKNOWN;
+  if (names(aura, 'TTargetCardTriggerTarget')) return TARGET_UNKNOWN;
   const action = (aura.Action ?? {}) as Json;
   const type = String(action.$type);
   const target = action.Target as Json | null | undefined;
@@ -599,8 +654,22 @@ export function simulateFight(input: FightInput): FightResult {
   const stateOf = new Map(cards.map((state) => [state.view, state]));
   const views = cards.map((state) => state.view);
 
-  const scopeOf = (source: CardState, change?: number, withDestroyed = false): Scope => ({
-    cards: withDestroyed ? views : views.filter((v) => !(stateOf.get(v) as CardState).destroyed),
+  /** What an ability sees; `present` are Destroyed Items it still sees, as they were on the Board when it began. */
+  const scopeOf = (
+    source: CardState,
+    change?: number,
+    withDestroyed = false,
+    about?: About,
+    present: readonly CardState[] = [],
+  ): Scope => ({
+    triggerSource: about?.source?.view,
+    triggerTarget: about?.target?.view,
+    cards: withDestroyed
+      ? views
+      : views.filter((v) => {
+          const state = stateOf.get(v) as CardState;
+          return !state.destroyed || present.includes(state);
+        }),
     source: source.view,
     players: { player: playerView(players.player), enemy: playerView(players.enemy) },
     random: rng,
@@ -783,8 +852,9 @@ export function simulateFight(input: FightInput): FightResult {
     crit: boolean,
     t: number,
     change?: number,
+    about?: About,
   ) => {
-    const scope = scopeOf(source, change);
+    const scope = scopeOf(source, change, false, about);
     if (!prerequisitesHold(prerequisites, scope)) return;
     const type = String(action.$type);
     // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
@@ -837,7 +907,7 @@ export function simulateFight(input: FightInput): FightResult {
       return;
     }
     if (type === REPAIR) {
-      const repairScope = scopeOf(source, change, true);
+      const repairScope = scopeOf(source, change, true, about);
       const broken = (v: CardView) => (stateOf.get(v) as CardState).destroyed;
       for (const view of targetsOf(source, action, repairScope, broken)) {
         const target = stateOf.get(view) as CardState;
@@ -939,10 +1009,10 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   /**
-   * What happens later in the Fight: an ability to apply (its crit already rolled for a use, rolled when it applies
-   * for a triggered one), or a later Multicast hit of an Item.
+   * An effect to run: an ability to apply (its crit already rolled for a use, rolled when it applies for a triggered
+   * one), or, without an ability, one use of an Item (each Multicast hit is one).
    */
-  interface Pending {
+  interface Effect {
     at: number;
     source: CardState;
     ability?: Ability;
@@ -950,8 +1020,28 @@ export function simulateFight(input: FightInput): FightResult {
     change?: number;
     /** "When this is destroyed" goes off even though its Item is gone by then. */
     lastWish?: boolean;
+    /** The Items the trigger named, for its targets and values. */
+    about?: About;
+    /** Its prerequisites were already checked when its trigger went off. */
+    checked?: boolean;
   }
+  /** Something that triggers can listen for: an Item used, a player's Health lost, an Item Destroyed. */
+  interface Happening {
+    type: string;
+    actor: CardState | null;
+    target?: { card?: CardState; side?: Side };
+    change?: Change;
+    /**
+     * The Items it names that were on the Board when it happened. They still count for its triggers once the effect
+     * that raised it has Destroyed them (Fire Bomb's use still sets off "when you use an Item").
+     */
+    present: CardState[];
+  }
+  /** What happens later in the Fight, in order: an effect, or a happening outside any effect (a Burn tick). */
+  type Pending = Effect | { at: number; happening: Happening };
   const pending: Pending[] = [];
+  /** The happenings the effect running now has raised, which resolve when it is done; null outside any effect. */
+  let raised: Happening[] | null = null;
   /** When each triggered ability may go off again, per lane: one lane, or one per Item for attribute changes. */
   const readyAt = new Map<Listener, Map<string, number>>();
 
@@ -972,14 +1062,16 @@ export function simulateFight(input: FightInput): FightResult {
     target: { card?: CardState; side?: Side } | undefined,
     listener: CardState,
     change?: Change,
+    present: readonly CardState[] = [],
   ): boolean => {
     if (trigger.$type === 'TTriggerOr') {
       const inner = Array.isArray(trigger.Triggers) ? (trigger.Triggers as Json[]) : [];
-      return inner.some((t) => matchesTrigger(t, type, actor, target, listener, change));
+      return inner.some((t) => matchesTrigger(t, type, actor, target, listener, change, present));
     }
     if (trigger.$type !== type) return false;
     if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
-    const scope = scopeOf(listener, change?.amount, DESTROY_TRIGGERS.has(type));
+    const about = aboutOf(type, actor, target?.card);
+    const scope = scopeOf(listener, change?.amount, DESTROY_TRIGGERS.has(type), about, present);
     // For a Destroy, the actor is the Destroyed Item and the target its destroyer, which `Source` can ask about.
     if ((type === BEFORE_DESTROYED || type === CARD_DISABLED) && trigger.Source != null) {
       if (!target?.card || !pickCards(trigger.Source, scope, Number.POSITIVE_INFINITY).includes(target.card.view)) {
@@ -1011,7 +1103,19 @@ export function simulateFight(input: FightInput): FightResult {
     return true;
   };
 
-  /** Schedules, for now, every triggered ability listening for this happening. */
+  /**
+   * The Items a happening names. For a flight or a Destroy the actor is the Item it happened to, and `other` the Item
+   * that caused it; otherwise the actor did it and `other` had it done to them.
+   */
+  const aboutOf = (type: string, actor: CardState | null, other: CardState | undefined): About =>
+    FLIGHT_OR_DESTROYED.has(type)
+      ? { source: other, target: actor ?? undefined }
+      : { source: actor ?? undefined, target: other };
+
+  /**
+   * Reports a happening. Inside an effect it resolves once that effect is done; outside one (a Burn tick, the
+   * sandstorm) it waits its turn among the effects due now.
+   */
   function emit(
     type: string,
     actor: CardState | null,
@@ -1019,9 +1123,36 @@ export function simulateFight(input: FightInput): FightResult {
     target?: { card?: CardState; side?: Side },
     change?: Change,
   ): void {
+    const present = [actor, target?.card].filter((s): s is CardState => s != null && !s.destroyed);
+    const happening = { type, actor, target, change, present };
+    if (raised) raised.push(happening);
+    else pending.push({ at: t, happening });
+  }
+
+  /**
+   * Resolves a happening depth-first: every triggered ability listening for it is checked first, then each runs, with
+   * everything it sets off, before the next happening is checked. So "the first time" counts once even when several
+   * things happen in the same moment (data: Wolf Mask, Frozen Flame).
+   */
+  function resolve(happening: Happening, t: number): void {
+    for (const effect of triggered(happening, t)) {
+      if (effect.at <= t) run(effect, t);
+      else pending.push(effect);
+    }
+  }
+
+  /** The triggered abilities a happening sets off, in order, each due now or when its internal cooldown ends. */
+  function triggered({ type, actor, target, change, present }: Happening, t: number): Effect[] {
+    const effects: Effect[] = [];
     for (const listener of listeners) {
-      if (listener.state.destroyed) continue;
-      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change)) continue;
+      // "When this is destroyed" still goes off for the Item just Destroyed.
+      if (listener.state.destroyed && !(type === BEFORE_DESTROYED && listener.state === actor)) continue;
+      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change, present)) continue;
+      // A triggered ability's prerequisites are checked when its trigger goes off (data: Repair Mechanic's and
+      // Buster's counters only add up that way).
+      const about = aboutOf(type, actor, target?.card);
+      const scope = scopeOf(listener.state, change?.amount, false, about, present);
+      if (!prerequisitesHold(listener.ability.prerequisites, scope)) continue;
       // Every effect has a 0.25 s internal cooldown: set off again sooner, it queues. An attribute change set off by
       // different Items is exempt, so each Item gets its own lane (bazaardb).
       const lanes = readyAt.get(listener) ?? new Map<string, number>();
@@ -1039,18 +1170,21 @@ export function simulateFight(input: FightInput): FightResult {
             reason: `more than ${TRIGGER_CAP_PER_STEP} triggered abilities went off at ${(t / 1000).toFixed(1)} s, so the engine stopped there`,
           });
         }
-        return;
+        return effects;
       }
       lanes.set(lane, at + constants.effectDelayMs);
       readyAt.set(listener, lanes);
-      pending.push({
+      effects.push({
         at,
         source: listener.state,
         ability: listener.ability,
         change: change?.amount,
         lastWish: type === BEFORE_DESTROYED,
+        about,
+        checked: true,
       });
     }
+    return effects;
   }
 
   /**
@@ -1140,30 +1274,43 @@ export function simulateFight(input: FightInput): FightResult {
     return crit;
   };
 
-  /** Applies every effect due by `t`, including the ones they trigger, in the order they were scheduled. */
+  /** Runs one effect, then resolves, depth-first, the happenings it raised. */
+  function run(effect: Effect, t: number): void {
+    if (effect.source.destroyed && !effect.lastWish) return;
+    const outer = raised;
+    const mine: Happening[] = [];
+    raised = mine;
+    if (!effect.ability) use(effect.source, t);
+    else if (effect.crit !== undefined) {
+      const prerequisites = effect.checked ? null : effect.ability.prerequisites;
+      apply(effect.source, effect.ability.action, prerequisites, effect.crit, t, effect.change, effect.about);
+    } else {
+      // A triggered ability rolls its own crit only when its effect is one a crit multiplies (assumed), and its
+      // "when it crits" triggers follow the effect.
+      const crit = CRITTABLE.has(String(effect.ability.action.$type)) && rollCrit(effect.source);
+      const prerequisites = effect.checked ? null : effect.ability.prerequisites;
+      apply(effect.source, effect.ability.action, prerequisites, crit, t, effect.change, effect.about);
+      if (crit) emit('TTriggerOnCardCritted', effect.source, t);
+    }
+    raised = outer;
+    for (const happening of mine) resolve(happening, t);
+  }
+
+  /** Runs everything due by `t`, and what it sets off, in the order it was scheduled. */
   const settle = (t: number) => {
     pending.sort((a, b) => a.at - b.at);
     while (pending.length > 0 && (pending[0] as Pending).at <= t) {
-      const effect = pending.shift() as Pending;
-      if (effect.source.destroyed && !effect.lastWish) {
-        pending.sort((a, b) => a.at - b.at);
-        continue;
-      }
-      if (!effect.ability) use(effect.source, t);
-      else if (effect.crit !== undefined) {
-        apply(effect.source, effect.ability.action, effect.ability.prerequisites, effect.crit, t, effect.change);
-      } else {
-        // A triggered ability rolls its own crit only when its effect is one a crit multiplies (assumed), and its
-        // "when it crits" triggers follow the effect.
-        const crit = CRITTABLE.has(String(effect.ability.action.$type)) && rollCrit(effect.source);
-        apply(effect.source, effect.ability.action, effect.ability.prerequisites, crit, t, effect.change);
-        if (crit) emit('TTriggerOnCardCritted', effect.source, t);
-      }
+      const next = pending.shift() as Pending;
+      if ('happening' in next) resolve(next.happening, t);
+      else run(next, t);
       pending.sort((a, b) => a.at - b.at);
     }
   };
 
-  /** One use of an Item: each Multicast hit is one, with its own crit roll (bazaardb). */
+  /**
+   * One use of an Item: each Multicast hit is one, with its own crit roll (bazaardb). Its own abilities run first,
+   * each with what it sets off, then "when an Item is used" and "when it crits".
+   */
   const use = (state: CardState, t: number) => {
     const stats = byCard[state.card.key] as CardStats;
     stats.uses += 1;
@@ -1172,16 +1319,16 @@ export function simulateFight(input: FightInput): FightResult {
     events.push(event);
     const crit = rollCrit(state);
     event.crit = crit;
-    for (const ability of state.fired) pending.push({ at: t, source: state, ability, crit });
+    // Raised now, while the Item is surely on the Board; they resolve once its own abilities have run.
     emit('TTriggerOnItemUsed', state, t);
     if (crit) emit('TTriggerOnCardCritted', state, t);
+    for (const ability of state.fired) run({ at: t, source: state, ability, crit }, t);
   };
 
   /** A full cooldown: the first hit now, each further Multicast hit `CombatSimEffectDelay` later. */
   const fire = (state: CardState, t: number) => {
     const hits = Math.max(1, Math.floor(state.view.attributes.Multicast ?? 1));
-    use(state, t);
-    for (let m = 1; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
+    for (let m = 0; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
   };
 
   const storm = constants.sandstorm;

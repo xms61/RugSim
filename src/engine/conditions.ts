@@ -42,6 +42,10 @@ export interface Scope {
   random: () => number;
   /** How much a player attribute changed, for abilities triggered by that change. */
   change?: number;
+  /** The Item that set the trigger off, for `TTargetCardTriggerSource`. */
+  triggerSource?: CardView;
+  /** The Item the trigger was about, for `TTargetCardTriggerTarget`. */
+  triggerTarget?: CardView;
 }
 
 const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
@@ -144,7 +148,14 @@ const VALUES = new Set([
   'TReferenceValueAttributeChange',
 ]);
 
-const CARD_TARGETS = new Set(['TTargetCardSelf', 'TTargetCardRandom', 'TTargetCardSection', 'TTargetCardPositional']);
+const CARD_TARGETS = new Set([
+  'TTargetCardSelf',
+  'TTargetCardRandom',
+  'TTargetCardSection',
+  'TTargetCardPositional',
+  'TTargetCardTriggerSource',
+  'TTargetCardTriggerTarget',
+]);
 const POSITIONAL_MODES = new Set(['Neighbor', 'LeftCard', 'RightCard', 'AllLeftCards', 'AllRightCards']);
 const PLAYER_TARGETS = new Set(['TTargetPlayerRelative', 'TTargetPlayerAbsolute', 'TTargetPlayer']);
 
@@ -323,6 +334,10 @@ export function pickCards(
     cards.filter((card) => (eligible === undefined || eligible(card)) && matches(t.Conditions, card, scope));
   const kind = String(t.$type);
   if (kind === 'TTargetCardSelf') return keep([source]);
+  if (kind === 'TTargetCardTriggerSource' || kind === 'TTargetCardTriggerTarget') {
+    const named = kind === 'TTargetCardTriggerSource' ? scope.triggerSource : scope.triggerTarget;
+    return named !== undefined && scope.cards.includes(named) ? keep([named]) : [];
+  }
   const mine = scope.cards.filter((c) => c.side === source.side);
   if (kind === 'TTargetCardPositional') {
     const start = source.socket;
