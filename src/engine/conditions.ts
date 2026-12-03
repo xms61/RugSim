@@ -47,6 +47,8 @@ export interface Scope {
   triggerSource?: CardView;
   /** The Item the trigger was about, for `TTargetCardTriggerTarget`. */
   triggerTarget?: CardView;
+  /** The Item an attribute change or aura is landing on, which a card value with no target reads. */
+  changing?: CardView;
 }
 
 const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
@@ -434,6 +436,14 @@ export function pickCards(
   return pool.slice(0, Math.max(0, Math.floor(count)));
 }
 
+/** Whether a value reads a card attribute with no target, so differs for each Item it changes. */
+export function readsEach(value: unknown): boolean {
+  const v = value as Json | null;
+  if (!v) return false;
+  const card = v.$type === 'TReferenceValueCardAttribute' || v.$type === 'TReferenceValueCardAttributeUnscaled';
+  return (card && v.Target == null) || readsEach((v.Modifier as Json | null)?.Value);
+}
+
 export function prerequisitesHold(prerequisites: unknown, scope: Scope): boolean {
   return list(prerequisites).every((p) => {
     if (p.$type === 'TPrerequisiteCardCount') {
@@ -458,7 +468,9 @@ export function resolveValue(value: unknown, scope: Scope): number | null {
     // item's Damage").
     case 'TReferenceValueCardAttribute':
     case 'TReferenceValueCardAttributeUnscaled': {
-      const [card] = pickCards(v.Target, scope, 1);
+      // No target is the Item being changed (data: Eagle Sigil, "your items gain Damage equal to their Crit Chance"),
+      // or the Item itself where nothing is.
+      const [card] = v.Target == null && scope.changing ? [scope.changing] : pickCards(v.Target, scope, 1);
       amount = card ? attributeOf(card, String(v.AttributeType)) : Number(v.DefaultValue ?? 0);
       break;
     }

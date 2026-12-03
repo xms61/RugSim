@@ -11,6 +11,7 @@ import {
   pickPlayers,
   prerequisiteProblem,
   prerequisitesHold,
+  readsEach,
   resolveValue,
   type Scope,
   type Side,
@@ -1054,10 +1055,12 @@ export function simulateFight(input: FightInput): FightResult {
           }
           continue;
         }
-        const value = resolveValue(aura.action.Value, scope) ?? 0;
+        const each = readsEach(aura.action.Value);
+        const shared = each ? 0 : (resolveValue(aura.action.Value, scope) ?? 0);
         const attribute = String(aura.action.AttributeType);
         for (const view of pickCards(aura.action.Target, scope, Number.POSITIVE_INFINITY)) {
           const target = stateOf.get(view) as CardState;
+          const value = each ? (resolveValue(aura.action.Value, { ...scope, changing: view }) ?? 0) : shared;
           if (aura.action.Operation === 'Multiply') {
             const m = multiplies.get(target) ?? {};
             m[attribute] = (m[attribute] ?? 1) * value;
@@ -1283,11 +1286,14 @@ export function simulateFight(input: FightInput): FightResult {
         duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
       const attribute = String(action.AttributeType);
       const before = new Map<CardState, number>();
+      const each = readsEach(action.Value);
       for (const view of targetsOf(source, action, scope)) {
         const target = stateOf.get(view) as CardState;
+        // "Equal to their Crit Chance": read from each Item as the change reaches it (data: Eagle Sigil).
+        const value = each ? amountOf(source, action, { ...scope, changing: view }) : amount;
         if (!before.has(target)) before.set(target, attributeValue(target, attribute));
-        target.modifiers.push({ attribute, operation: String(action.Operation), value: amount, until });
-        events.push({ t, kind: 'modify', by: source.side, cardKey, target: target.card.key, amount });
+        target.modifiers.push({ attribute, operation: String(action.Operation), value, until });
+        events.push({ t, kind: 'modify', by: source.side, cardKey, target: target.card.key, amount: value });
       }
       applyAuras();
       for (const [target, was] of before) {

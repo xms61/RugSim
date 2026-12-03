@@ -121,7 +121,7 @@ Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, 
 | `$type` | Value |
 | :-- | :-- |
 | `TFixedValue` | `Value`; a missing `Value` is 0 |
-| `TReferenceValueCardAttribute` | `AttributeType` of the `Target` card; a null target is the card itself |
+| `TReferenceValueCardAttribute` | `AttributeType` of the `Target` card. A null target is each card an attribute change or aura lands on (Eagle Sigil: "your items gain Damage equal to their Crit Chance"; Streaming Setup; Sunderer); every null target in the data is in one. Elsewhere it would be the card itself |
 | `TReferenceValuePlayerAttribute` | `AttributeType` of the `Target` player |
 | `TReferenceValueCardCount`, `UniqueCardCount` | How many cards the `Target` picks |
 | `TReferenceValueCardTagCount` | How many different tags (Types) the target cards have between them; every one in the data is `Distinct` |
