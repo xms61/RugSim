@@ -46,6 +46,8 @@ const board = (): FightCard[] => [
     hiddenTags: ['Damage'],
     templateId: 'tpl-sword',
     enchantment: 'Fiery',
+    // An Enchantment with no effects: only its name matters to these conditions.
+    enchantments: { Fiery: {} },
     attributes: { CooldownMax: 5000, DamageAmount: 10 },
     abilities: damage,
     abilityIds: ['0'],

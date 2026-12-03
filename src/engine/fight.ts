@@ -44,10 +44,75 @@ export interface FightCard {
   hiddenTags?: string[];
   templateId?: string;
   enchantment?: string | null;
+  /** The Enchantments the card can take, by name, as the data's `Enchantments` (`Card.enchantments`). */
+  enchantments?: Record<string, Enchantment>;
   /** The card gives itself Types in the run (`Card.gainsTypesInRun`), which a Fight can't know yet. */
   gainsTypesInRun?: boolean;
   /** The card gives other cards Types in the run (`Card.givesTypesInRun`: Photo Booth). */
   givesTypesInRun?: boolean;
+}
+
+/** What an Enchantment adds to the Item that has it (docs/GAME_DATA.md: `Enchantments`). */
+export interface Enchantment {
+  Attributes?: Record<string, number>;
+  Abilities?: Record<string, unknown>;
+  Auras?: Record<string, unknown>;
+  Tags?: string[];
+  HiddenTags?: string[];
+}
+
+/**
+ * The Item with its Enchantment's attributes, abilities, auras and tags joined to its own, and what of it can't be
+ * simulated. A card that can't take the Enchantment loses it when the Item `transformed` into it (bazaardb: it keeps
+ * its Enchantment where it can); a Build's Item that names one is reported. Where the Enchantment sets an attribute the
+ * Item has at another value, the game gives each its own number (owner: Anchor with Turbo keeps its own 2 s Haste and
+ * Hastes 2 Items for 3 s); the engine keeps one set, so it keeps the Item's and reports it. So it does where an aura
+ * changes such a shared attribute even at the same value, since the change would reach both (Unibou with
+ * Restorative: each adds the Shield to `HealAmount`).
+ */
+export function enchanted(card: FightCard, transformed = false): { card: FightCard; problem: string | null } {
+  const name = card.enchantment;
+  if (!name) return { card, problem: null };
+  if (!card.enchantments) {
+    return {
+      card,
+      problem: `what the Enchantment ${name} does needs the card’s Enchantments (FightCard.enchantments)`,
+    };
+  }
+  const enchantment = card.enchantments[name];
+  if (!enchantment) {
+    return transformed
+      ? { card: { ...card, enchantment: null }, problem: null }
+      : { card, problem: `the card can’t take the Enchantment ${name}` };
+  }
+  const attributes = enchantment.Attributes ?? {};
+  const abilities = enchantment.Abilities ?? {};
+  const auras = enchantment.Auras ?? {};
+  const auraChanged = new Set(
+    [...(card.auraIds ?? []).map((id) => card.auras?.[id]), ...Object.values(auras)].map((aura) =>
+      String(((aura as Json | undefined)?.Action as Json | undefined)?.AttributeType),
+    ),
+  );
+  const clashes = Object.keys(attributes)
+    .filter((a) => a in card.attributes && (card.attributes[a] !== attributes[a] || auraChanged.has(a)))
+    .sort();
+  const unique = (list: string[]) => [...new Set(list)];
+  return {
+    card: {
+      ...card,
+      attributes: { ...attributes, ...card.attributes },
+      abilities: { ...card.abilities, ...abilities },
+      abilityIds: [...card.abilityIds, ...Object.keys(abilities)],
+      auras: { ...card.auras, ...auras },
+      auraIds: [...(card.auraIds ?? []), ...Object.keys(auras)],
+      tags: unique([...(card.tags ?? []), ...(enchantment.Tags ?? [])]),
+      hiddenTags: unique([...(card.hiddenTags ?? []), ...(enchantment.HiddenTags ?? [])]),
+    },
+    problem:
+      clashes.length > 0
+        ? `the Enchantment ${name} sets ${clashes.join(' and ')}, which the Item has at another value or an aura changes: an Enchantment’s own numbers are not simulated yet`
+        : null,
+  };
 }
 
 export interface Fighter {
@@ -878,6 +943,8 @@ export function simulateFight(input: FightInput): FightResult {
   const cardAuras: Aura[] = [];
   const listeners: Listener[] = [];
   const playerAuras: Aura[] = [];
+  /** Each Item's card before its Enchantment joined it, so a copy takes the Enchantment once. */
+  const plainOf = new WeakMap<FightCard, FightCard>();
 
   /** What an Item in one of its forms shows conditions and targets. */
   const viewOf = (card: FightCard, side: Side): CardView => ({
@@ -951,9 +1018,12 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   for (const side of ['player', 'enemy'] as const) {
-    for (const card of [...input[side].cards].sort((a, b) => a.socket - b.socket)) {
-      const typesProblem = runTypesProblem(card, input[side].cards);
-      if (typesProblem) unsupported.push({ cardKey: card.key, ability: 'types', reason: typesProblem });
+    for (const plain of [...input[side].cards].sort((a, b) => a.socket - b.socket)) {
+      const typesProblem = runTypesProblem(plain, input[side].cards);
+      if (typesProblem) unsupported.push({ cardKey: plain.key, ability: 'types', reason: typesProblem });
+      const { card, problem } = enchanted(plain);
+      plainOf.set(card, plain);
+      if (problem) unsupported.push({ cardKey: card.key, ability: 'enchantment', reason: problem });
       const state: CardState = {
         card,
         side,
@@ -1436,7 +1506,7 @@ export function simulateFight(input: FightInput): FightResult {
           const copied = pickCards(filter.Target, copyScope, 1)[0];
           if (!copied) continue;
           const state = stateOf.get(copied) as CardState;
-          into = { ...state.card, enchantment: copied.enchantment };
+          into = { ...(plainOf.get(state.card) ?? state.card), enchantment: copied.enchantment };
         }
         transformInto(target, into, source, t);
       }
@@ -1858,7 +1928,12 @@ export function simulateFight(input: FightInput): FightResult {
    */
   function transformInto(target: CardState, card: FightCard, by: CardState, t: number): void {
     const old = target.card;
-    const into: FightCard = { ...card, key: old.key, socket: old.socket, width: old.width, size: old.size };
+    const plain: FightCard = { ...card, key: old.key, socket: old.socket, width: old.width, size: old.size };
+    const { card: into, problem } = enchanted(plain, true);
+    plainOf.set(into, plain);
+    if (problem && !unsupported.some((u) => u.cardKey === into.key && u.reason === problem)) {
+      unsupported.push({ cardKey: into.key, ability: 'enchantment', reason: problem });
+    }
     const byKey = by.card.key;
     target.card = into;
     target.form += 1;

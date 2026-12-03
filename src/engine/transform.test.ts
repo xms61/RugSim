@@ -85,6 +85,8 @@ const virusCard = (tier: string): FightCard =>
     name: 'Virus',
     templateId: VIRUS_ID,
     tier,
+    // Enchantments it can take, with no effects: only their names matter here.
+    enchantments: { Golden: {}, Heavy: {} },
   });
 const catalog: FightInput['catalog'] = (id, tier) => (id === VIRUS_ID ? virusCard(tier) : undefined);
 /** An enemy Item that turns one of your Small Items into a Virus at 1 s, once: it has one Ammo. */
@@ -117,7 +119,10 @@ describe('a copy of another Item (Mirror)', () => {
   });
 
   it('copies the Item as it is then, a transformed one and its Enchantment included', () => {
-    const plain = card('plain', 0, { CooldownMax: 60000 }, [], { enchantment: 'Golden' });
+    const plain = card('plain', 0, { CooldownMax: 60000 }, [], {
+      enchantment: 'Golden',
+      enchantments: { Golden: {} },
+    });
     // A Medium Mirror, so the plain Item is the only Small one to infect.
     const result = run([plain, { ...mirror(1), size: 'Medium', width: 2 }], [infector()], 3000);
     // The plain Item is a Virus from 1 s; at 3 s Mirror copies the Virus, as Gold and Golden as it is.
@@ -281,6 +286,7 @@ describe('a card the data names (Virus, Blender)', () => {
     const victim = card('victim', 0, { CooldownMax: 1500, DamageAmount: 50 }, [damage], {
       tier: 'Silver',
       enchantment: 'Heavy',
+      enchantments: { Heavy: {} },
     });
     const result = run([victim], [infector()], 3000);
     expect(result.unsupported).toEqual([]);
@@ -292,7 +298,10 @@ describe('a card the data names (Virus, Blender)', () => {
   });
 
   it('drops the Enchantment when the data says so (Blender)', () => {
-    const victim = card('victim', 0, { CooldownMax: 60000 }, [], { enchantment: 'Heavy' });
+    const victim = card('victim', 0, { CooldownMax: 60000 }, [], {
+      enchantment: 'Heavy',
+      enchantments: { Heavy: {} },
+    });
     const noEnchantment = [{ $type: 'TSpawnBehaviorInheritEnchantment', Inherits: false }];
     const result = run([victim], [infector(noEnchantment)], 1000);
     expect(result.events.find((e) => e.kind === 'transform')?.into?.enchantment).toBeNull();
