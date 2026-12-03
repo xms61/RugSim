@@ -234,7 +234,11 @@ describe('auras', () => {
     expect(run([odd], 50).unsupported).toEqual([
       { cardKey: 'odd', ability: 'aura 0', reason: 'prerequisite TPrerequisiteRun is not simulated yet' },
       { cardKey: 'odd', ability: 'aura 1', reason: 'value TReferenceValueCardAttributeUnscaled is not simulated yet' },
-      { cardKey: 'odd', ability: 'aura 2', reason: 'condition TCardConditionalTriggerSource is not simulated yet' },
+      {
+        cardKey: 'odd',
+        ability: 'aura 2',
+        reason: 'the Item that set this off is only known to triggers that name one',
+      },
     ]);
   });
 });

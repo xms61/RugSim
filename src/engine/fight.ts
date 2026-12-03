@@ -315,6 +315,8 @@ const TIMED_STATES: Readonly<Record<string, string>> = {
  */
 const UNTRACKED_CHANGES = new Set(['CooldownMax']);
 
+/** "Before an Item is used": goes off at the start of each use, before the Item's own abilities. */
+const BEFORE_USED = 'TTriggerOnBeforeItemUsed';
 const TRIGGERS = new Set([
   CARD_CHANGED,
   ENRAGED,
@@ -324,6 +326,7 @@ const TRIGGERS = new Set([
   PERFORMED_DESTRUCTION,
   'TTriggerOnCardFired',
   'TTriggerOnItemUsed',
+  BEFORE_USED,
   'TTriggerOnCardCritted',
   'TTriggerOnFightStarted',
   'TTriggerOnCardStartedFlying',
@@ -568,7 +571,10 @@ function runTypesProblem(card: FightCard, board: readonly FightCard[]): string |
 /** Triggers that know the Item that set them off, and the Item they were about. */
 const NAMES_SOURCE = new Set([
   CARD_CHANGED,
+  // "When this is used" is set off by the Item itself.
+  'TTriggerOnCardFired',
   'TTriggerOnItemUsed',
+  BEFORE_USED,
   'TTriggerOnCardCritted',
   ...Object.values(PERFORMED_TRIGGER),
   BEFORE_DESTROYED,
@@ -582,6 +588,8 @@ const NAMES_TARGET = new Set([
   BEFORE_DESTROYED,
   CARD_DISABLED,
 ]);
+/** "Is (or, with `IsNot`, isn't) the Item that set this off" (data: Piggles Board's "another Toy"). */
+const TRIGGER_SOURCE_CONDITION = 'TCardConditionalTriggerSource';
 const SOURCE_UNKNOWN = 'the Item that set this off is only known to triggers that name one';
 const TARGET_UNKNOWN = 'the Item this was done to is only known to triggers that name one';
 
@@ -605,7 +613,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   }
   // The trigger's Items, likewise, exist only for triggers that name them.
   const body = [ability.Trigger, ability.Action, ability.Prerequisites];
-  if (names(body, 'TTargetCardTriggerSource') && !triggerNames(trigger, NAMES_SOURCE)) return SOURCE_UNKNOWN;
+  const namesSource = names(body, 'TTargetCardTriggerSource') || names(body, TRIGGER_SOURCE_CONDITION);
+  if (namesSource && !triggerNames(trigger, NAMES_SOURCE)) return SOURCE_UNKNOWN;
   if (names(body, 'TTargetCardTriggerTarget') && !triggerNames(trigger, NAMES_TARGET)) return TARGET_UNKNOWN;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
@@ -756,7 +765,7 @@ function transformProblem(action: Json): string | null {
 /** Why the engine can't run an aura yet, or null when it can. */
 function auraProblem(aura: Json): string | null {
   if (readsChange(aura)) return CHANGE_OUTSIDE_TRIGGER;
-  if (names(aura, 'TTargetCardTriggerSource')) return SOURCE_UNKNOWN;
+  if (names(aura, 'TTargetCardTriggerSource') || names(aura, TRIGGER_SOURCE_CONDITION)) return SOURCE_UNKNOWN;
   if (names(aura, 'TTargetCardTriggerTarget')) return TARGET_UNKNOWN;
   const action = (aura.Action ?? {}) as Json;
   const type = String(action.$type);
@@ -1980,15 +1989,26 @@ export function simulateFight(input: FightInput): FightResult {
     const key = state.card.key;
     const event: FightEvent = { t, kind: 'use', by: state.side, cardKey: key, target: key, amount: 1, crit: false };
     events.push(event);
-    const crit = rollCrit(state);
-    event.crit = crit;
-    // Raised now, while the Item is surely on the Board; they resolve once its own abilities have run.
-    emit('TTriggerOnItemUsed', state, t);
-    if (crit) emit('TTriggerOnCardCritted', state, t);
     // An ability that transforms the Item ends its use: the old form's later abilities are dropped as stale, and the
     // new form's don't run for it.
     const form = state.form;
-    for (const ability of state.fired) run({ at: t, source: state, ability, crit, form }, t);
+    // Raised now, while the Item is surely on the Board; it resolves once its own abilities have run.
+    emit('TTriggerOnItemUsed', state, t);
+    // "Before an Item is used" resolves first, in place, so what it sets off counts for this use, its crit roll
+    // included (data: Ethergy Conduit's Crit Chance, Cake Batter's Shield on "when you use a Tool").
+    const before: Batch[] = [];
+    const outer = raised;
+    raised = before;
+    emit(BEFORE_USED, state, t);
+    raised = outer;
+    for (const batch of before) resolve(batch, t);
+    // What went off before may have Destroyed or transformed it: then the use ends there (assumed).
+    if (state.destroyed || state.form !== form) return;
+    const crit = rollCrit(state);
+    event.crit = crit;
+    if (crit) emit('TTriggerOnCardCritted', state, t);
+    const about = { source: state };
+    for (const ability of state.fired) run({ at: t, source: state, ability, crit, form, about }, t);
   };
 
   /**

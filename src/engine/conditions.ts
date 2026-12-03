@@ -146,6 +146,7 @@ const CARD_CONDITIONS = new Set([
   'TCardConditionalId',
   'TCardConditionalHasEnchantment',
   'TCardConditionalCanCrit',
+  'TCardConditionalTriggerSource',
   'TCardConditionalAnd',
   'TCardConditionalOr',
 ]);
@@ -310,6 +311,9 @@ function test(c: Json, card: CardView, scope: Scope): boolean {
       return c.Enchantment == null ? card.enchantment !== null : card.enchantment === c.Enchantment;
     case 'TCardConditionalCanCrit':
       return card.canCrit;
+    case 'TCardConditionalTriggerSource':
+      // Only where a trigger names its Item (fight.ts reports the rest).
+      return scope.triggerSource !== undefined && card === scope.triggerSource;
     default:
       return false;
   }
