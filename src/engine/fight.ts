@@ -132,6 +132,8 @@ export interface CardStats {
   shield: number;
   heal: number;
   regen: number;
+  /** Health its Lifesteal restored, which is not a Heal. */
+  lifesteal: number;
 }
 
 export interface Unsupported {
@@ -147,6 +149,7 @@ export type EventKind =
   | 'poison'
   | 'shield'
   | 'heal'
+  | 'lifesteal'
   | 'regen'
   | 'haste'
   | 'slow'
@@ -955,7 +958,18 @@ export function simulateFight(input: FightInput): FightResult {
       };
       wire(state, false);
       cards.push(state);
-      byCard[card.key] = { side, uses: 0, crits: 0, damage: 0, burn: 0, poison: 0, shield: 0, heal: 0, regen: 0 };
+      byCard[card.key] = {
+        side,
+        uses: 0,
+        crits: 0,
+        damage: 0,
+        burn: 0,
+        poison: 0,
+        shield: 0,
+        heal: 0,
+        regen: 0,
+        lifesteal: 0,
+      };
     }
   }
   // Listeners are checked in Board order, the player's Items before the enemy's, each Item's abilities in the order
@@ -1481,6 +1495,16 @@ export function simulateFight(input: FightInput): FightResult {
         if (side !== source.side) {
           stats.damage += landed;
           dealt[source.side].damage += landed;
+        }
+        // Lifesteal restores the full Damage, Shield's share included, and only Health: it removes no Burn or Poison
+        // and isn't a Heal to "when you Heal" (owner; bazaardb).
+        if ((source.view.attributes.Lifesteal ?? 0) > 0) {
+          const own = players[source.side];
+          const restored = Math.max(0, Math.min(landed, own.maxHealth - own.health));
+          own.health += restored;
+          stats.lifesteal += restored;
+          events.push({ t, kind: 'lifesteal', by: source.side, cardKey, target: source.side, amount: restored, crit });
+          playerChanged(source.side, 'Health', 'Gain', restored, t, source);
         }
       } else if (type === 'TActionPlayerBurnApply') {
         addToStack(target.burn, amount, cardKey);

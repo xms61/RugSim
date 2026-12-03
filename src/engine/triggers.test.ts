@@ -210,7 +210,7 @@ describe('attribute changes', () => {
         Trigger: fired,
         Action: {
           $type: 'TActionCardModifyAttribute',
-          AttributeType: 'Lifesteal',
+          AttributeType: 'CooldownDisabled',
           Operation: 'Add',
           Value: fixed(1),
           Target: selfCard,
@@ -218,7 +218,7 @@ describe('attribute changes', () => {
       },
     ]);
     expect(run([odd], 50).unsupported).toEqual([
-      { cardKey: 'odd', ability: '0', reason: 'changing attribute Lifesteal is not simulated yet' },
+      { cardKey: 'odd', ability: '0', reason: 'changing attribute CooldownDisabled is not simulated yet' },
     ]);
   });
 });

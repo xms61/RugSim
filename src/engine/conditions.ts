@@ -108,6 +108,8 @@ const READ_ATTRIBUTES = new Set([
   'TempoApplyAmount',
   'ReloadAmount',
   'ReloadTargets',
+  // Above 0, the Item's Damage restores its player's Health (fight.ts).
+  'Lifesteal',
   // 1 while the Item is Flying; the engine sets it from the flight state.
   'Flying',
   // Ammo left: AmmoMax less what the Item has spent; only uses and Reload change it.

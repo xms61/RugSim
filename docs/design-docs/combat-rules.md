@@ -74,7 +74,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Losing max Health in a Fight brings Health above the new max down to it, and no lower; max Health never goes below 0 | assumed |
 | "You take no damage for N seconds" is a timed `PercentDamageReduction` of 100 on the player. While it lasts, its share of every hit is stopped before Shield: Damage, Burn and Poison ticks and the sandstorm. What it stops counts as no damage dealt. Reductions add up to at most 100% | data (Invulnerability Potion, Button Shield, Memento Mori), assumed (Burn, Poison and the sandstorm, and stacking) |
 | Gold and Income changes do nothing in a Fight: nothing in it reads them, and a condition on Gold is reported. Other player attributes an effect changes, a timed max Health change, and `Multiply` are reported | assumed |
-| Lifesteal heals the attacker by the damage it deals | assumed |
+| An Item with `Lifesteal` above 0 (the data gives 100) restores its player's Health by the full Damage each of its Damage actions deals, the part Shield took included, up to Max Health; a second source of Lifesteal doesn't heal twice. It only restores Health: it removes no Burn or Poison, and "when you Heal" doesn't react to it | owner (full Damage, Health only), [bazaardb](https://bazaardb.gg/docs/mechanics) (not a Heal), assumed (second source) |
 | An effect's amount never goes below 0, even after attribute changes take more than it had; attributes that aren't amounts, such as `FlatCooldownReduction`, may go negative | assumed |
 
 ## Triggers, targets and auras

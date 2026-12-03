@@ -168,6 +168,6 @@ These rules decide combat but no file holds them. The current rules, where each 
 - **Crit**: each use rolls once against `CritChance`. ~~A crit multiplies Damage, Heal, Shield, Burn, Poison and Regen alike.~~ The owner first listed Damage, Burn, Poison and Shield, then chose bazaardb.gg's full list on 2026-12-02.
 - **Flying**: which effects Flying items resist, and how.
 - **Enrage**: when Rage reaches `RageMax` the player is Enraged for `EnragedDurationMax` ms.
-- **Lifesteal** heals the attacker by the damage it deals.
+- **Lifesteal** (a card attribute, 100 when the Item has it, in its tiers, auras and attribute changes alike; conditions test it against 0): the Item's Damage restores its player's Health by the full Damage, Shield's share included, without cleansing Burn or Poison (owner rulings).
 - ~~**Sandstorm damage** ignores Shield, and the fight is lost by whoever reaches 0 Health first; a draw when both do.~~ Superseded: Shield blocks sandstorm damage, and when both players reach 0 Health the active player wins.
 - How long a fight may run if no one dies and the sandstorm is off.
