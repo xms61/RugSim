@@ -86,6 +86,12 @@ export interface FightInput {
   maxMs?: number;
   /** Against a Monster or Archetype (PVE, the default) or another player's Build (PVP). */
   combatType?: 'PVE' | 'PVP';
+  /**
+   * Looks up a card the data names by its template id, for transforms into it (Virus, Blender's Slushee): the card at
+   * `tier`, or at its nearest tier when it has no such tier. Its key and socket are ignored. Without it, those
+   * transforms are reported.
+   */
+  catalog?: (templateId: string, tier: string) => FightCard | undefined;
 }
 
 export interface SideState {
@@ -159,7 +165,8 @@ export type EventKind =
   | 'repair'
   | 'maxHealth'
   | 'reload'
-  | 'tempo';
+  | 'tempo'
+  | 'transform';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -173,6 +180,8 @@ export interface FightEvent {
   target: string;
   amount: number;
   crit?: boolean;
+  /** For a transform: what the Item became. */
+  into?: { templateId: string; name: string; tier: string; enchantment: string | null };
 }
 
 export interface FightResult {
@@ -267,6 +276,17 @@ const CARD_PERFORMED = new Set(
   ['Slow', 'Haste', 'Freeze', 'Charge', 'Reload'].map((k) => `TTriggerOnCardPerformed${k}`),
 );
 const RELOAD = 'TActionCardReload';
+const TRANSFORM = 'TActionCardTransform';
+/** Spawn behaviors a transform may carry; the rest are reported. Only `InheritTier` and `InheritEnchantment` matter. */
+const SPAWN_BEHAVIORS = new Set([
+  'TSpawnBehaviorAllowDuplicates',
+  'TSpawnBehaviorIgnoreHero',
+  'TSpawnBehaviorIgnoreTierTable',
+  'TSpawnBehaviorInheritTier',
+  'TSpawnBehaviorInheritEnchantment',
+  'TSpawnBehaviorInheritSize',
+]);
+const NO_CATALOG = 'transforming into a card the data names needs the card data (FightInput.catalog)';
 /** Auras that give Items Types: those listed, or those of other Items. */
 const ADD_TAGS = 'TAuraActionCardAddTagsList';
 const ADD_TAGS_BY_SOURCE = 'TAuraActionCardAddTagsBySource';
@@ -341,6 +361,8 @@ interface Listener {
   state: CardState;
   ability: Ability;
   trigger: Json;
+  /** The ability's place on its card, for resolving in Board order. */
+  index: number;
 }
 
 interface CardState {
@@ -363,6 +385,8 @@ interface CardState {
   ammoSpent: number;
   /** Ammo the uses under way will spend once their first hit has resolved; a Reload they set off refills it. */
   ammoPending: number;
+  /** How many times it has transformed: what an earlier form queued is dropped. */
+  form: number;
 }
 
 /** The Item that set a trigger off, and the Item it was about. */
@@ -580,7 +604,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     FLYING_ACTIONS.has(type) ||
     type === DESTROY ||
     type === RELOAD ||
-    type === FORCE_USE;
+    type === FORCE_USE ||
+    type === TRANSFORM;
   if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR && type !== PLAYER_MODIFY) {
     return `action ${type} is not simulated yet`;
   }
@@ -616,6 +641,10 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     if (!OPERATIONS.has(String(action.Operation)))
       return `change operation ${String(action.Operation)} is not simulated yet`;
   }
+  if (type === TRANSFORM) {
+    const issue = transformProblem(action);
+    if (issue) return issue;
+  }
   const cost = action.Cost as Json | null | undefined;
   if (cost != null) {
     if (cost.$type !== 'TActionCostPlayerAttribute') return `cost ${String(cost.$type)} is not simulated yet`;
@@ -636,6 +665,63 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
         : null,
     valueProblem(action.TargetCount),
   );
+}
+
+const listOf = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[]) : []);
+
+/** A transform's one spawn group and its one filter, which `transformProblem` has checked are there. */
+function spawnOf(action: Json): { spawn: Json; group: Json; filter: Json } {
+  const spawn = (action.SpawnContext ?? {}) as Json;
+  const group = (listOf(spawn.Groups)[0] ?? {}) as Json;
+  return { spawn, group, filter: (listOf(group.Filters)[0] ?? {}) as Json };
+}
+
+/**
+ * Why the engine can't run a transform yet, or null. It runs a transform into one form: a copy of an Item a target
+ * picks (Mirror, Grabinator) or a card the data names (Virus); a random Item from a pool, or several Items, is reported.
+ */
+function transformProblem(action: Json): string | null {
+  const spawn = (action.SpawnContext ?? {}) as Json;
+  const groups = listOf(spawn.Groups);
+  const { group, filter } = spawnOf(action);
+  if (spawn.$type !== 'TSpawnContextQuery' || groups.length !== 1 || listOf(group.Filters).length !== 1) {
+    return 'this transform is not simulated yet';
+  }
+  if (filter.$type === 'TSpawnFilterQuery') return 'transforming into a random Item from a pool is not simulated yet';
+  const one = (limit: unknown) =>
+    limit == null || ((limit as Json).$type === 'TFixedValue' && Number((limit as Json).Value) === 1);
+  if (!one(spawn.Limit) || !one(group.Limit)) return 'transforming into several Items is not simulated yet';
+  if (filter.$type === 'TSpawnFilterIdList') {
+    if (listOf(filter.Ids).length !== 1) return 'transforming into one of several cards is not simulated yet';
+  } else if (filter.$type === 'TSpawnFilterTarget') {
+    const problem = targetProblem(filter.Target, true);
+    if (problem) return problem;
+  } else {
+    return `spawn filter ${String(filter.$type)} is not simulated yet`;
+  }
+  for (const behavior of [...listOf(spawn.Behaviors), ...listOf(group.Behaviors)]) {
+    const kind = String(behavior.$type);
+    if (!SPAWN_BEHAVIORS.has(kind)) return `spawn behavior ${kind} is not simulated yet`;
+    if (kind === 'TSpawnBehaviorInheritTier' && behavior.Inherits !== true) {
+      return 'a transform that resets the tier is not simulated yet';
+    }
+    if (kind === 'TSpawnBehaviorInheritSize' && behavior.Inherits === false) {
+      return 'a transform that changes the size is not simulated yet';
+    }
+  }
+  // A card the data names comes at the transformed Item's tier only when the data says so (Virus, Blender).
+  const inheritsTier = [...listOf(spawn.Behaviors), ...listOf(group.Behaviors)].some(
+    (b) => b.$type === 'TSpawnBehaviorInheritTier' && b.Inherits === true,
+  );
+  if (filter.$type === 'TSpawnFilterIdList' && !inheritsTier) {
+    return 'a transform that resets the tier is not simulated yet';
+  }
+  const duration = action.Duration as Json | null | undefined;
+  if (duration && !(duration.$type === 'TDeterminantDuration' && duration.DurationType === 'UntilEndOfCombat')) {
+    return `a transform lasting ${String(duration.DurationType ?? duration.$type)} is not simulated yet`;
+  }
+  if (action.Abilities != null) return 'a transform that adds abilities is not simulated yet';
+  return prerequisitesProblem(group.Prerequisites);
 }
 
 /** Why the engine can't run an aura yet, or null when it can. */
@@ -736,81 +822,113 @@ export function simulateFight(input: FightInput): FightResult {
   const listeners: Listener[] = [];
   const playerAuras: Aura[] = [];
 
+  /** What an Item in one of its forms shows conditions and targets. */
+  const viewOf = (card: FightCard, side: Side): CardView => ({
+    key: card.key,
+    side,
+    socket: card.socket,
+    width: card.width,
+    size: card.size ?? SIZES[card.width] ?? 'Small',
+    tier: card.tier ?? 'Bronze',
+    tags: card.tags ?? [],
+    hiddenTags: card.hiddenTags ?? [],
+    templateId: card.templateId ?? card.key,
+    enchantment: card.enchantment ?? null,
+    canCrit:
+      canCritNow(card.attributes) &&
+      card.abilityIds.some((id) =>
+        CRITTABLE.has(String(((card.abilities[id] as Json | undefined)?.Action as Json | undefined)?.$type)),
+      ),
+    attributes: { ...card.attributes },
+  });
+
+  /**
+   * Wires an Item's form to it: its abilities and auras, reporting what can't run. Player auras (max Health) are
+   * settled before the Fight, so a form that arrives in it can't bring one, and that is reported.
+   */
+  const wire = (state: CardState, midFight: boolean) => {
+    const card = state.card;
+    // An Item that transforms again into a form it had is reported once.
+    const report = (entry: Unsupported) => {
+      const known = unsupported.some(
+        (u) => u.cardKey === entry.cardKey && u.ability === entry.ability && u.reason === entry.reason,
+      );
+      if (!known) unsupported.push(entry);
+    };
+    const fired: Ability[] = [];
+    card.abilityIds.forEach((id, index) => {
+      const ability = card.abilities[id] as Json | undefined;
+      let reason = ability
+        ? abilityProblem(ability, card.attributes)
+        : `ability ${id} is listed for this tier but missing from the card`;
+      const action = (ability?.Action ?? {}) as Json;
+      if (!reason && action.$type === TRANSFORM && spawnOf(action).filter.$type === 'TSpawnFilterIdList') {
+        if (!input.catalog) reason = NO_CATALOG;
+      }
+      if (reason || !ability) {
+        report({ cardKey: card.key, ability: id, reason: reason ?? '' });
+        return;
+      }
+      const rank = PRIORITY_RANK[String(ability.Priority)] ?? (PRIORITY_RANK.Medium as number);
+      const entry = { id, action, prerequisites: ability.Prerequisites, rank };
+      const trigger = ability.Trigger as Json;
+      if (trigger.$type === 'TTriggerOnCardFired') fired.push(entry);
+      else listeners.push({ state, ability: entry, trigger, index });
+    });
+    state.fired = fired.sort((a, b) => a.rank - b.rank);
+    for (const id of card.auraIds ?? []) {
+      const aura = card.auras?.[id] as Json | undefined;
+      if (!aura) continue;
+      const player = String((aura.Action as Json | undefined)?.$type) === 'TAuraActionPlayerModifyAttribute';
+      const reason =
+        auraProblem(aura) ??
+        (player && midFight ? 'a player aura from an Item that transformed in the Fight is not simulated yet' : null);
+      if (reason) {
+        report({ cardKey: card.key, ability: `aura ${id}`, reason });
+        continue;
+      }
+      (player ? playerAuras : cardAuras).push({
+        source: state,
+        action: aura.Action as Json,
+        prerequisites: aura.Prerequisites,
+      });
+    }
+  };
+
   for (const side of ['player', 'enemy'] as const) {
     for (const card of [...input[side].cards].sort((a, b) => a.socket - b.socket)) {
-      const fired: Ability[] = [];
-      const triggered: { ability: Ability; trigger: Json }[] = [];
-      for (const id of card.abilityIds) {
-        const ability = card.abilities[id] as Json | undefined;
-        const reason = ability
-          ? abilityProblem(ability, card.attributes)
-          : `ability ${id} is listed for this tier but missing from the card`;
-        if (reason) unsupported.push({ cardKey: card.key, ability: id, reason });
-        else if (ability) {
-          const rank = PRIORITY_RANK[String(ability.Priority)] ?? (PRIORITY_RANK.Medium as number);
-          const entry = { id, action: ability.Action as Json, prerequisites: ability.Prerequisites, rank };
-          const trigger = ability.Trigger as Json;
-          if (trigger.$type === 'TTriggerOnCardFired') fired.push(entry);
-          else triggered.push({ ability: entry, trigger });
-        }
-      }
       const typesProblem = runTypesProblem(card, input[side].cards);
       if (typesProblem) unsupported.push({ cardKey: card.key, ability: 'types', reason: typesProblem });
-      const view: CardView = {
-        key: card.key,
-        side,
-        socket: card.socket,
-        width: card.width,
-        size: card.size ?? SIZES[card.width] ?? 'Small',
-        tier: card.tier ?? 'Bronze',
-        tags: card.tags ?? [],
-        hiddenTags: card.hiddenTags ?? [],
-        templateId: card.templateId ?? card.key,
-        enchantment: card.enchantment ?? null,
-        canCrit:
-          canCritNow(card.attributes) &&
-          card.abilityIds.some((id) =>
-            CRITTABLE.has(String(((card.abilities[id] as Json | undefined)?.Action as Json | undefined)?.$type)),
-          ),
-        attributes: { ...card.attributes },
-      };
       const state: CardState = {
         card,
         side,
         base: { ...card.attributes },
-        view,
+        view: viewOf(card, side),
         charge: 0,
         hasteUntil: 0,
         slowUntil: 0,
         freezeUntil: 0,
         flyingUntil: 0,
-        fired,
+        fired: [],
         modifiers: [],
         destroyed: false,
         ammoSpent: 0,
         ammoPending: 0,
+        form: 0,
       };
-      fired.sort((a, b) => a.rank - b.rank);
-      for (const { ability, trigger } of triggered) listeners.push({ state, ability, trigger });
-      for (const id of card.auraIds ?? []) {
-        const aura = card.auras?.[id] as Json | undefined;
-        if (!aura) continue;
-        const reason = auraProblem(aura);
-        if (reason) {
-          unsupported.push({ cardKey: card.key, ability: `aura ${id}`, reason });
-          continue;
-        }
-        const entry = { source: state, action: aura.Action as Json, prerequisites: aura.Prerequisites };
-        (String((aura.Action as Json).$type) === 'TAuraActionPlayerModifyAttribute' ? playerAuras : cardAuras).push(
-          entry,
-        );
-      }
+      wire(state, false);
       cards.push(state);
       byCard[card.key] = { side, uses: 0, crits: 0, damage: 0, burn: 0, poison: 0, shield: 0, heal: 0, regen: 0 };
     }
   }
-  // Listeners for the same moment resolve by Priority, then in Board order; the sort is stable.
-  listeners.sort((a, b) => a.ability.rank - b.ability.rank);
+  // Listeners for the same moment resolve by Priority, then in Board order: the player's Items before the enemy's.
+  const SIDE_ORDER: Record<Side, number> = { player: 0, enemy: 1 };
+  const inOrder = (a: Listener, b: Listener) =>
+    a.ability.rank - b.ability.rank ||
+    SIDE_ORDER[a.state.side] - SIDE_ORDER[b.state.side] ||
+    a.state.view.socket - b.state.view.socket ||
+    a.index - b.index;
+  listeners.sort(inOrder);
   const stateOf = new Map(cards.map((state) => [state.view, state]));
   const views = cards.map((state) => state.view);
 
@@ -1196,6 +1314,47 @@ export function simulateFight(input: FightInput): FightResult {
       }
       return;
     }
+    if (type === TRANSFORM) {
+      const { spawn, group, filter } = spawnOf(action);
+      if (!prerequisitesHold(group.Prerequisites, scope)) return;
+      const behaviors = [...listOf(spawn.Behaviors), ...listOf(group.Behaviors)];
+      const keepsEnchantment = !behaviors.some(
+        (b) => b.$type === 'TSpawnBehaviorInheritEnchantment' && b.Inherits === false,
+      );
+      // A Legendary Item can't be transformed (bazaardb).
+      const transformable = (v: CardView) => v.tier !== 'Legendary';
+      for (const view of targetsOf(source, action, scope, transformable)) {
+        const target = stateOf.get(view) as CardState;
+        if (target.destroyed) continue;
+        let into: FightCard | undefined;
+        if (filter.$type === 'TSpawnFilterIdList') {
+          const id = String(listOf(filter.Ids)[0]);
+          const found = input.catalog?.(id, target.view.tier);
+          if (!found) {
+            const reason = `the card ${id} a transform names is not in the card data`;
+            if (!unsupported.some((u) => u.reason === reason)) {
+              unsupported.push({ cardKey, ability: 'transform', reason });
+            }
+            continue;
+          }
+          into = { ...found, enchantment: keepsEnchantment ? target.view.enchantment : null };
+        } else {
+          // A copy of the Item as it is then, its tier and Enchantment, as a transformed one now is (the user's
+          // ruling); the Item a trigger names counts even once it is Destroyed (data: Grabinator).
+          const named = (filter.Target as Json | undefined)?.$type;
+          const copyScope =
+            named === 'TTargetCardTriggerTarget' || named === 'TTargetCardTriggerSource'
+              ? scopeOf(source, change, true, about)
+              : scope;
+          const copied = pickCards(filter.Target, copyScope, 1)[0];
+          if (!copied) continue;
+          const state = stateOf.get(copied) as CardState;
+          into = { ...state.card, enchantment: copied.enchantment };
+        }
+        transformInto(target, into, source, t);
+      }
+      return;
+    }
     if (CARD_ACTIONS.has(type)) {
       const kind: EventKind =
         type === 'TActionCardHaste'
@@ -1338,6 +1497,8 @@ export function simulateFight(input: FightInput): FightResult {
     checked?: boolean;
     /** Spends the Item's Ammo for the use just made, instead of using it. */
     spend?: boolean;
+    /** The form of its Item it belongs to: once the Item has transformed, it is dropped. */
+    form?: number;
   }
   /** Something that triggers can listen for: an Item used, a player's Health lost, an Item Destroyed. */
   interface Happening {
@@ -1350,7 +1511,22 @@ export function simulateFight(input: FightInput): FightResult {
      * that raised it has Destroyed them (Fire Bomb's use still sets off "when you use an Item").
      */
     present: CardState[];
+    /** The Items it names as they were when it happened, with their forms, for one that has transformed since. */
+    then: { state: CardState; form: number; view: CardView }[];
   }
+  /** Maps an Item's view to how it was when a happening happened; `asIs` leaves it as it is. */
+  type Was = (view: CardView) => CardView;
+  const asIs: Was = (view) => view;
+  /** A scope in which the Items a happening names look as they did then. */
+  const asThen = (scope: Scope, was: Was): Scope =>
+    was === asIs
+      ? scope
+      : {
+          ...scope,
+          cards: scope.cards.map(was),
+          triggerSource: scope.triggerSource && was(scope.triggerSource),
+          triggerTarget: scope.triggerTarget && was(scope.triggerTarget),
+        };
   /**
    * Happenings that resolve together: usually one, but a Freeze, Slow or Haste landing on an Item tells "it changed"
    * and "you did it" at once.
@@ -1398,15 +1574,18 @@ export function simulateFight(input: FightInput): FightResult {
     listener: CardState,
     change?: Change,
     present: readonly CardState[] = [],
+    was: Was = asIs,
   ): boolean => {
     if (trigger.$type === 'TTriggerOr') {
       const inner = Array.isArray(trigger.Triggers) ? (trigger.Triggers as Json[]) : [];
-      return inner.some((t) => matchesTrigger(t, type, actor, target, listener, change, present));
+      return inner.some((t) => matchesTrigger(t, type, actor, target, listener, change, present, was));
     }
     if (trigger.$type !== type) return false;
     if (type === 'TTriggerOnFightStarted') return trigger.CombatType == null || trigger.CombatType === combatType;
     const about = aboutOf(type, actor, target?.card);
-    const scope = scopeOf(listener, change?.amount, DESTROY_TRIGGERS.has(type), about, present);
+    const scope = asThen(scopeOf(listener, change?.amount, DESTROY_TRIGGERS.has(type), about, present), was);
+    actor = actor && { ...actor, view: was(actor.view) };
+    target = target?.card ? { ...target, card: { ...target.card, view: was(target.card.view) } } : target;
     // For a Destroy, the actor is the Destroyed Item and the target its destroyer, which `Source` can ask about.
     if ((type === BEFORE_DESTROYED || type === CARD_DISABLED) && trigger.Source != null) {
       if (!target?.card || !pickCards(trigger.Source, scope, Number.POSITIVE_INFINITY).includes(target.card.view)) {
@@ -1464,8 +1643,10 @@ export function simulateFight(input: FightInput): FightResult {
     target?: { card?: CardState; side?: Side },
     change?: Change,
   ): void {
-    const present = [actor, target?.card].filter((s): s is CardState => s != null && !s.destroyed);
-    const happening = { type, actor, target, change, present };
+    const named = [actor, target?.card].filter((s): s is CardState => s != null);
+    const present = named.filter((s) => !s.destroyed);
+    const then = named.map((state) => ({ state, form: state.form, view: { ...state.view } }));
+    const happening = { type, actor, target, change, present, then };
     if (gathering) gathering.push(happening);
     else if (raised) raised.push([happening]);
     else pending.push({ at: t, batch: [happening] });
@@ -1499,16 +1680,21 @@ export function simulateFight(input: FightInput): FightResult {
   }
 
   /** The triggered abilities a happening sets off, in order, each due now or when its internal cooldown ends. */
-  function triggered({ type, actor, target, change, present }: Happening, t: number): Effect[] {
+  function triggered({ type, actor, target, change, present, then }: Happening, t: number): Effect[] {
     const effects: Effect[] = [];
+    // An Item that has transformed since is judged as it was (Quicksilver's own use is not a Weapon's, though it
+    // became one), and its new form's abilities don't answer what its old form did (assumed).
+    const gone = then.filter((s) => s.state.form !== s.form);
+    const was: Was = gone.length === 0 ? asIs : (view) => gone.find((s) => s.state.view === view)?.view ?? view;
     for (const listener of listeners) {
+      if (gone.some((s) => s.state === listener.state)) continue;
       // "When this is destroyed" still goes off for the Item just Destroyed.
       if (listener.state.destroyed && !(type === BEFORE_DESTROYED && listener.state === actor)) continue;
-      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change, present)) continue;
+      if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change, present, was)) continue;
       // A triggered ability's prerequisites are checked when its trigger goes off (data: Repair Mechanic's and
       // Buster's counters only add up that way).
       const about = aboutOf(type, actor, target?.card);
-      const scope = scopeOf(listener.state, change?.amount, false, about, present);
+      const scope = asThen(scopeOf(listener.state, change?.amount, false, about, present), was);
       if (!prerequisitesHold(listener.ability.prerequisites, scope)) continue;
       // Every effect has a 0.25 s internal cooldown: set off again sooner, it queues. An attribute change set off by
       // different Items is exempt, so each Item gets its own lane (bazaardb).
@@ -1528,9 +1714,61 @@ export function simulateFight(input: FightInput): FightResult {
         lastWish: type === BEFORE_DESTROYED,
         about,
         checked: true,
+        form: listener.state.form,
       });
     }
     return effects;
+  }
+
+  /**
+   * Turns an Item into another for the rest of the Fight (bazaardb). It keeps its place on the Board, its size and the
+   * timed states on it (Haste, Slow, Freeze, Flying; assumed); everything else is the new card's: its abilities and
+   * auras, its attributes without the old form's Fight changes, and a cooldown that starts again from 0 (the user's
+   * ruling). What the old form had queued is dropped.
+   */
+  function transformInto(target: CardState, card: FightCard, by: CardState, t: number): void {
+    const old = target.card;
+    const into: FightCard = { ...card, key: old.key, socket: old.socket, width: old.width, size: old.size };
+    const byKey = by.card.key;
+    target.card = into;
+    target.form += 1;
+    target.base = { ...into.attributes };
+    target.modifiers = [];
+    target.charge = 0;
+    target.ammoSpent = 0;
+    target.ammoPending = 0;
+    for (const list of [listeners, cardAuras, playerAuras] as { state?: CardState; source?: CardState }[][]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const entry = list[i] as { state?: CardState; source?: CardState };
+        if (entry.state === target || entry.source === target) list.splice(i, 1);
+      }
+    }
+    const fresh = viewOf(into, target.side);
+    Object.assign(target.view, { ...fresh, size: target.view.size });
+    wire(target, true);
+    const typesProblem = runTypesProblem(
+      into,
+      cards.filter((s) => s.side === target.side).map((s) => s.card),
+    );
+    if (typesProblem && !unsupported.some((u) => u.cardKey === into.key && u.reason === typesProblem)) {
+      unsupported.push({ cardKey: into.key, ability: 'types', reason: typesProblem });
+    }
+    listeners.sort(inOrder);
+    applyAuras();
+    events.push({
+      t,
+      kind: 'transform',
+      by: by.side,
+      cardKey: byKey,
+      target: into.key,
+      amount: 1,
+      into: {
+        templateId: into.templateId ?? into.key,
+        name: into.name,
+        tier: into.tier ?? 'Bronze',
+        enchantment: into.enchantment ?? null,
+      },
+    });
   }
 
   /**
@@ -1646,6 +1884,8 @@ export function simulateFight(input: FightInput): FightResult {
   function run(effect: Effect, t: number): void {
     // A spend still happens for an Item Destroyed by its own use, so a Repair doesn't give it back.
     if (effect.source.destroyed && !effect.lastWish && !effect.spend) return;
+    // What an Item's earlier form queued (a Multicast hit, a triggered effect, a spend) is gone with it (assumed).
+    if (effect.form !== undefined && effect.form !== effect.source.form) return;
     const outer = raised;
     const mine: Batch[] = [];
     raised = mine;
@@ -1697,7 +1937,10 @@ export function simulateFight(input: FightInput): FightResult {
     // Raised now, while the Item is surely on the Board; they resolve once its own abilities have run.
     emit('TTriggerOnItemUsed', state, t);
     if (crit) emit('TTriggerOnCardCritted', state, t);
-    for (const ability of state.fired) run({ at: t, source: state, ability, crit }, t);
+    // An ability that transforms the Item ends its use: the old form's later abilities are dropped as stale, and the
+    // new form's don't run for it.
+    const form = state.form;
+    for (const ability of state.fired) run({ at: t, source: state, ability, crit, form }, t);
   };
 
   /**
@@ -1710,14 +1953,15 @@ export function simulateFight(input: FightInput): FightResult {
     // reads is the Ammo it had (data: Tommoo Gun's "Damage equal to this item's ammo").
     const spends = (state.view.attributes.AmmoMax ?? 0) > 0;
     if (spends) state.ammoPending += 1;
-    for (let m = 1; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
+    const form = state.form;
+    for (let m = 1; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state, form });
     if (now) {
-      run({ at: t, source: state }, t);
-      if (spends) run({ at: t, source: state, spend: true }, t);
+      run({ at: t, source: state, form }, t);
+      if (spends) run({ at: t, source: state, spend: true, form }, t);
       return;
     }
-    pending.push({ at: t, source: state });
-    if (spends) pending.push({ at: t, source: state, spend: true });
+    pending.push({ at: t, source: state, form });
+    if (spends) pending.push({ at: t, source: state, spend: true, form });
   };
 
   const storm = constants.sandstorm;

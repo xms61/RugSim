@@ -108,6 +108,19 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A count of Types (`TReferenceValueCardTagCount`, "for each Type this has", "for each unique Type on your other items") counts each Type once, however many of the Items have it; every count in the data is `Distinct`, and any other is reported | data |
 | "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, Rage spent on Enraging, max Health gained or lost (with the Health that comes or goes with it), and Tempo gained or spent. Gold and Level changes are reported, not simulated | assumed |
 
+## Transform
+| Rule | Source |
+| :-- | :-- |
+| A transform (`TActionCardTransform`) turns an Item into another for the rest of the Fight: into a copy of the Item a target picks (Mirror and Green Screen the Item to the left, Quicksilver and Hologram Projector a random Small one, Grabinator the Item it Destroyed), or into the card the data names (Virus, Blender's Slushee) at the transformed Item's tier, or its nearest tier | data (`SpawnContext`), [bazaardb](https://bazaardb.gg/docs/mechanics) (keeps its tier) |
+| A copy takes the Item as it is then: its card, tier and Enchantment, so an Item that has transformed is copied as what it became (a Virus is copied as a Virus), but not its Fight changes. Every new form starts its cooldown from 0 | owner (2026-12-03) |
+| A card the data names keeps the transformed Item's Enchantment, unless the transform says not to (`TSpawnBehaviorInheritEnchantment` false: Blender). The engine carries the Enchantment as a name that conditions read; what an Enchantment does is not simulated yet | [bazaardb](https://bazaardb.gg/docs/mechanics) (keeps its Enchantment where it can), data (Blender) |
+| A Legendary Item can't be transformed | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| The new form keeps the Item's place and size on the Board and the Haste, Slow, Freeze and Flying on it. Everything else is the new card's: its abilities and auras, its attributes without the old form's Fight changes, full Ammo. What the old form had queued is dropped: its later Multicast hits, its triggered effects waiting out their internal cooldown, the Ammo its use was about to spend, and the abilities of the same use listed after the transform | assumed |
+| What happened before an Item transformed, its own use and crit included, is judged by the Item as it was then: Quicksilver's use doesn't set off "when you use a Weapon" though it became a Weapon, and the new form's abilities don't answer it. Other Items' triggers on it still go off | assumed |
+| A copy reaches a Destroyed Item only when the trigger named it (Grabinator's "the Item it Destroyed"); a transform that finds nothing to copy does nothing ("if able") | data (Grabinator, Mirror), assumed (Destroyed Items) |
+| A transform into a random Item from a pool (Potion Potion, Recycling Bin), into several Items (Hacksaw, 3D Printer), that resets the tier, that lasts less than the Fight or adds abilities is reported, and so is a new form with a player aura. A card the data names needs the card data (`FightInput.catalog`); without it, or when the card data lacks the card, the transform is reported | — |
+| No card in the data has a trigger on transforming (`TTriggerOnCardTransformed`, `OnCardAfterTransform`), so a transform sets nothing off | data (2026-12-03) |
+
 ## Flying
 | Rule | Source |
 | :-- | :-- |
