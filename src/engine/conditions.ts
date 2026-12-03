@@ -152,6 +152,15 @@ const CARD_CONDITIONS = new Set([
   'TCardConditionalAnd',
   'TCardConditionalOr',
 ]);
+/** "The Item with the most or least": judged among the Items a target's other conditions keep, not one at a time. */
+const EXTREMES = new Set([
+  'TCardConditionalAttributeHighest',
+  'TCardConditionalAttributeLowest',
+  'TCardConditionalSizeLargest',
+  'TCardConditionalSizeSmallest',
+]);
+const COMPARING_TARGETS = new Set(['TTargetCardSection', 'TTargetCardRandom', 'TTargetCardXMost']);
+const EXTREME_PLACE = '"the most" or "the least" is only simulated in a target’s own conditions or their "and"';
 
 const VALUES = new Set([
   'TFixedValue',
@@ -204,10 +213,22 @@ export function compare(a: number, operator: unknown, b: number): boolean {
 
 // ---- Checks before the Fight -------------------------------------------------------------------------------------
 
-export function conditionProblem(condition: unknown): string | null {
+/**
+ * Why a condition can't be simulated, or null. `place` is where it sits: a target's own conditions (`top`), directly
+ * in their "and" (`and`), or deeper, where "the most" can't be judged.
+ */
+export function conditionProblem(condition: unknown, place: 'top' | 'and' | 'deep' = 'top'): string | null {
   const c = condition as Json | null;
   if (!c) return null;
   const type = String(c.$type);
+  if (EXTREMES.has(type)) {
+    if (place === 'deep') return EXTREME_PLACE;
+    if (c.IsNot === true) return '"the most" or "the least" turned around (IsNot) is not simulated yet';
+    if (type.startsWith('TCardConditionalAttribute') && !isReadAttribute(c.AttributeType)) {
+      return `attribute ${String(c.AttributeType)} is not simulated yet`;
+    }
+    return null;
+  }
   if (type === 'TPlayerConditionalAttribute') {
     return String(c.Attribute) in PLAYER_ATTRIBUTES
       ? valueProblem(c.ComparisonValue)
@@ -215,8 +236,9 @@ export function conditionProblem(condition: unknown): string | null {
   }
   if (!CARD_CONDITIONS.has(type)) return `condition ${type} is not simulated yet`;
   if (type === 'TCardConditionalAnd' || type === 'TCardConditionalOr') {
-    for (const inner of list(c.Conditions)) {
-      const problem = conditionProblem(inner);
+    const inner = type === 'TCardConditionalAnd' && place === 'top' && c.IsNot !== true ? 'and' : 'deep';
+    for (const each of list(c.Conditions)) {
+      const problem = conditionProblem(each, inner);
       if (problem) return problem;
     }
   }
@@ -247,7 +269,16 @@ export function targetProblem(target: unknown, forCards: boolean): string | null
   ) {
     if (!SECTIONS.has(String(t.TargetSection))) return `section ${String(t.TargetSection)} is not simulated yet`;
   }
-  return conditionProblem(t.Conditions);
+  const problem = conditionProblem(t.Conditions);
+  if (problem) return problem;
+  // Self, the trigger's Items and neighbours give too few Items to compare.
+  const conditions = t.Conditions as Json | null;
+  const parts =
+    conditions?.$type === 'TCardConditionalAnd' ? list(conditions.Conditions) : conditions ? [conditions] : [];
+  if (parts.some((part) => EXTREMES.has(String(part.$type))) && !COMPARING_TARGETS.has(kind)) {
+    return '"the most" or "the least" is only simulated on a section, random or leftmost/rightmost target';
+  }
+  return null;
 }
 
 export function valueProblem(value: unknown): string | null {
@@ -380,8 +411,9 @@ export function pickCards(
 ): CardView[] {
   const t = (target ?? { $type: 'TTargetCardSelf' }) as Json;
   const source = scope.source;
-  const keep = (cards: CardView[]) =>
-    cards.filter((card) => (eligible === undefined || eligible(card)) && matches(t.Conditions, card, scope));
+  // An Item "the most" picks that the action can't affect is still the one it picks, not the next (assumed).
+  const kept = (cards: CardView[]) => keepConditions(t.Conditions, cards, scope);
+  const keep = (cards: CardView[]) => kept(cards).filter((card) => eligible === undefined || eligible(card));
   const kind = String(t.$type);
   if (kind === 'TTargetCardSelf') return keep([source]);
   if (kind === 'TTargetCardTriggerSource' || kind === 'TTargetCardTriggerTarget') {
@@ -422,7 +454,7 @@ export function pickCards(
   if (kind === 'TTargetCardXMost') {
     // The leftmost or rightmost of the Items its conditions keep (data: Fruit Press, "Destroy your leftmost Food");
     // one the action can't affect is still the one it picks, not the next (assumed).
-    const sided = pool.filter((card) => matches(t.Conditions, card, scope));
+    const sided = kept(pool);
     const sign = t.TargetMode === 'RightMostCard' ? -1 : 1;
     const [extreme] = sided.sort((a, b) => sign * (a.socket - b.socket));
     return extreme !== undefined && (eligible === undefined || eligible(extreme)) ? [extreme] : [];
@@ -442,6 +474,35 @@ export function readsEach(value: unknown): boolean {
   if (!v) return false;
   const card = v.$type === 'TReferenceValueCardAttribute' || v.$type === 'TReferenceValueCardAttributeUnscaled';
   return (card && v.Target == null) || readsEach((v.Modifier as Json | null)?.Value);
+}
+
+/**
+ * The cards a target's conditions keep. "The most" or "the least" in them (`Highest`, `Lowest`, `SizeLargest`,
+ * `SizeSmallest`) is judged among the cards the other conditions keep (data: Jammer, "the fastest enemy item", is the
+ * least cooldown among Items with one), and counts only cards with some of the attribute (data: Spices, "your weakest
+ * Weapon's Damage", names no Weapon); every card tied for it is kept (assumed).
+ */
+function keepConditions(conditions: unknown, cards: CardView[], scope: Scope): CardView[] {
+  const c = conditions as Json | null;
+  const parts = c?.$type === 'TCardConditionalAnd' && c.IsNot !== true ? list(c.Conditions) : c ? [c] : [];
+  const extremes = parts.filter((part) => EXTREMES.has(String(part.$type)));
+  if (extremes.length === 0) return cards.filter((card) => matches(conditions, card, scope));
+  let kept = cards.filter((card) =>
+    parts.every((part) => EXTREMES.has(String(part.$type)) || matches(part, card, scope)),
+  );
+  for (const extreme of extremes) {
+    const type = String(extreme.$type);
+    const bySize = type === 'TCardConditionalSizeLargest' || type === 'TCardConditionalSizeSmallest';
+    const measure = (card: CardView) => (bySize ? card.width : attributeOf(card, String(extreme.AttributeType)));
+    const most = type === 'TCardConditionalAttributeHighest' || type === 'TCardConditionalSizeLargest';
+    const measured = bySize ? kept : kept.filter((card) => measure(card) > 0);
+    const best = measured.reduce(
+      (at, card) => (most ? Math.max(at, measure(card)) : Math.min(at, measure(card))),
+      most ? -Infinity : Infinity,
+    );
+    kept = measured.filter((card) => measure(card) === best);
+  }
+  return kept;
 }
 
 export function prerequisitesHold(prerequisites: unknown, scope: Scope): boolean {

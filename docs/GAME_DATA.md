@@ -110,7 +110,7 @@ An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribu
 Any target can carry `Conditions` that filter the cards or players it picks.
 
 ## Conditions
-Card conditions: `TCardConditionalTag` and `HiddenTag` (`Tags` with `Operator` `Any`, `All` or `None`), `Attribute` (`Attribute`, `ComparisonOperator`, `ComparisonValue`), `Size`, `Tier`, `Id`, `Type`, `HasEnchantment`, `EnchantmentEligible`, `CanCrit`, `Hero`, `PlayerHero`, `TriggerSource`, `AttributeHighest` and `AttributeLowest` (the card with the most or least of an attribute), `SizeLargest`, `SizeSmallest`, combined with `TCardConditionalAnd` and `Or`. Most have `IsNot`. Player conditions: `TPlayerConditionalAttribute`. Run conditions (`TRunConditional*`) test the day or hour and are run-only.
+Card conditions: `TCardConditionalTag` and `HiddenTag` (`Tags` with `Operator` `Any`, `All` or `None`), `Attribute` (`Attribute`, `ComparisonOperator`, `ComparisonValue`), `Size`, `Tier`, `Id`, `Type`, `HasEnchantment`, `EnchantmentEligible`, `CanCrit`, `Hero`, `PlayerHero`, `TriggerSource`, `AttributeHighest` and `AttributeLowest` (the card with the most or least of an attribute), `SizeLargest`, `SizeSmallest` (these four compare the cards the target's other conditions keep: Jammer's "fastest enemy item" is `AttributeLowest` of `CooldownMax` and with a cooldown; Spices' "your weakest Weapon" names no Weapon, so only cards with some of the attribute count), combined with `TCardConditionalAnd` and `Or`. Most have `IsNot`. Player conditions: `TPlayerConditionalAttribute`. Run conditions (`TRunConditional*`) test the day or hour and are run-only.
 
 Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`.
 
