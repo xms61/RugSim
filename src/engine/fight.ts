@@ -806,8 +806,11 @@ function auraProblem(aura: Json): string | null {
   } else if (type === 'TAuraActionPlayerModifyAttribute') {
     if (!PLAYER_AURA_ATTRIBUTES.has(String(action.AttributeType)))
       return `player aura on ${String(action.AttributeType)} is not simulated yet`;
-    if (!OPERATIONS.has(String(action.Operation)))
+    if (!OPERATIONS.has(String(action.Operation)) && action.Operation !== 'AdditiveMultiply')
       return `aura operation ${String(action.Operation)} is not simulated yet`;
+    // What it holds on can change in the Fight (Dragonmelon: "Chilled: you have +20% Max Health").
+    if (aura.Prerequisites != null && (!Array.isArray(aura.Prerequisites) || aura.Prerequisites.length > 0))
+      return 'a player aura with prerequisites is not simulated yet: player auras are settled once, before the Fight';
   } else {
     return `aura action ${type} is not simulated yet`;
   }
@@ -1140,17 +1143,21 @@ export function simulateFight(input: FightInput): FightResult {
 
   applyAuras();
   // Max Health, Rage needed and Enrage length from player auras are settled once, before the Fight starts: adds
-  // first, then multiplies (assumed).
+  // first, then the percents added together ("+80% Max Health", `AdditiveMultiply`), then multiplies (assumed).
   const adds: Record<Side, Record<string, number>> = { player: {}, enemy: {} };
+  const percents: Record<Side, Record<string, number>> = { player: {}, enemy: {} };
   const multiplies: Record<Side, Record<string, number>> = { player: {}, enemy: {} };
+  // A player aura with prerequisites is reported, never wired, so every one here holds.
   for (const aura of playerAuras) {
     const scope = scopeOf(aura.source);
-    if (!prerequisitesHold(aura.prerequisites, scope)) continue;
     const value = resolveValue(aura.action.Value, scope) ?? 0;
     const attribute = String(aura.action.AttributeType);
     for (const side of pickPlayers(aura.action.Target, scope, 'Self')) {
       if (aura.action.Operation === 'Multiply') {
         multiplies[side][attribute] = (multiplies[side][attribute] ?? 1) * value;
+      } else if (aura.action.Operation === 'AdditiveMultiply') {
+        // Belt: "+80% Max Health" is 0.8 (data), and two of them make +160%.
+        percents[side][attribute] = (percents[side][attribute] ?? 0) + value;
       } else {
         const signed = aura.action.Operation === 'Subtract' ? -value : value;
         adds[side][attribute] = (adds[side][attribute] ?? 0) + signed;
@@ -1160,7 +1167,9 @@ export function simulateFight(input: FightInput): FightResult {
   for (const side of ['player', 'enemy'] as const) {
     const p = players[side];
     const settled = (attribute: string, start: number) =>
-      (start + (adds[side][attribute] ?? 0)) * (multiplies[side][attribute] ?? 1);
+      (start + (adds[side][attribute] ?? 0)) *
+      (1 + (percents[side][attribute] ?? 0)) *
+      (multiplies[side][attribute] ?? 1);
     const next = settled('HealthMax', p.maxHealth);
     p.health += next - p.maxHealth;
     p.maxHealth = next;

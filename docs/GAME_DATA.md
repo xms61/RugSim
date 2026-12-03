@@ -94,7 +94,7 @@ An ability runs its `Action` when its `Trigger` fires and every `Prerequisite` h
 **Run-only actions**: `TActionGameSpawnCards`, `TActionGameDealCards`, `TActionGameReroll`, `TActionGameAddToExclusionSet`, `TActionExitReplacementSet`, `TActionPlayerPortrait*`, and `TActionCardUpgrade`, which mostly fires in shops. No card listens for a transform (`OnCardTransformed`, `OnCardAfterTransform`; checked 2026-12-03).
 
 ## Auras
-An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribute` changes a card attribute by `Add`, `Subtract` or `Multiply`; `TAuraActionPlayerModifyAttribute` changes a player attribute, and also has `AdditiveMultiply`; `TAuraActionCardAddTagsList` and `AddTagsBySource` add tags. Auras with `Value`s that read other attributes make attributes depend on each other (Atlatl: cooldown reduced by 1% per point of its own damage), so the engine recomputes them rather than applying them once.
+An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribute` changes a card attribute by `Add`, `Subtract` or `Multiply`; `TAuraActionPlayerModifyAttribute` changes a player attribute, and also has `AdditiveMultiply`, a percent as a fraction (Belt's "+80% Max Health" is 0.8) that multiplies by 1 plus the sum of them; `TAuraActionCardAddTagsList` and `AddTagsBySource` add tags. Auras with `Value`s that read other attributes make attributes depend on each other (Atlatl: cooldown reduced by 1% per point of its own damage), so the engine recomputes them rather than applying them once.
 
 ## Targets
 | `$type` | Picks |
