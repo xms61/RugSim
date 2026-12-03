@@ -358,7 +358,9 @@ function test(c: Json, card: CardView, scope: Scope): boolean {
     case 'TCardConditionalId':
       return card.templateId === c.Id;
     case 'TCardConditionalHasEnchantment':
-      return c.Enchantment == null ? card.enchantment !== null : card.enchantment === c.Enchantment;
+      // No Enchantment named means none: "a non-Enchanted item" (Bedazzler), and turned around "an Enchanted item"
+      // (Covetous Raven).
+      return card.enchantment === (c.Enchantment ?? null);
     case 'TCardConditionalCanCrit':
       return card.canCrit;
     case 'TCardConditionalTriggerSource':

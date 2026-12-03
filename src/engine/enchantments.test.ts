@@ -225,7 +225,7 @@ const namedReader: Pick<FightCard, 'auras' | 'auraIds'> = {
         Value: fixed(5),
         Target: {
           $type: 'TTargetCardSelf',
-          Conditions: { $type: 'TCardConditionalHasEnchantment', Enchantment: null },
+          Conditions: { $type: 'TCardConditionalHasEnchantment', Enchantment: null, IsNot: true },
         },
       },
     },

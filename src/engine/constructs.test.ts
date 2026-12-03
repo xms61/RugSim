@@ -113,7 +113,11 @@ describe('card conditions', () => {
     ['a size', { $type: 'TCardConditionalSize', Sizes: ['Medium'] }, ['pan']],
     ['a tier', { $type: 'TCardConditionalTier', Tiers: ['Gold'] }, ['sword']],
     ['an id', { $type: 'TCardConditionalId', Id: 'tpl-pan' }, ['pan']],
-    ['any enchantment', { $type: 'TCardConditionalHasEnchantment', Enchantment: null }, ['sword']],
+    // The data writes "a non-Enchanted item" as no Enchantment (Bedazzler, Lightstick) and "an Enchanted item" as
+    // that turned around (Covetous Raven, Experimental Garage's "enemy Enchanted items").
+    ['no enchantment', { $type: 'TCardConditionalHasEnchantment', Enchantment: null, IsNot: false }, ['pan', 'charm']],
+    ['any enchantment', { $type: 'TCardConditionalHasEnchantment', Enchantment: null, IsNot: true }, ['sword']],
+    ['a named enchantment it has', { $type: 'TCardConditionalHasEnchantment', Enchantment: 'Fiery' }, ['sword']],
     ['a named enchantment', { $type: 'TCardConditionalHasEnchantment', Enchantment: 'Icy' }, []],
     ['can crit', { $type: 'TCardConditionalCanCrit' }, ['sword', 'pan']],
     [
