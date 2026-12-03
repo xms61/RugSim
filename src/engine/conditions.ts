@@ -169,6 +169,7 @@ const CARD_TARGETS = new Set([
   'TTargetCardPositional',
   'TTargetCardTriggerSource',
   'TTargetCardTriggerTarget',
+  'TTargetCardXMost',
 ]);
 const POSITIONAL_MODES = new Set(['Neighbor', 'LeftCard', 'RightCard', 'AllLeftCards', 'AllRightCards']);
 /** Where a positional target counts from: the Item itself, or one of the Items its trigger named. */
@@ -234,7 +235,13 @@ export function targetProblem(target: unknown, forCards: boolean): string | null
   if (kind === 'TTargetCardPositional' && t.Origin != null && !ORIGINS.has(String(t.Origin))) {
     return `positional origin ${String(t.Origin)} is not simulated yet`;
   }
-  if ((kind === 'TTargetCardSection' || kind === 'TTargetCardRandom') && t.TargetSection != null) {
+  if (kind === 'TTargetCardXMost' && t.TargetMode !== 'LeftMostCard' && t.TargetMode !== 'RightMostCard') {
+    return `leftmost or rightmost mode ${String(t.TargetMode)} is not simulated yet`;
+  }
+  if (
+    (kind === 'TTargetCardSection' || kind === 'TTargetCardRandom' || kind === 'TTargetCardXMost') &&
+    t.TargetSection != null
+  ) {
     if (!SECTIONS.has(String(t.TargetSection))) return `section ${String(t.TargetSection)} is not simulated yet`;
   }
   return conditionProblem(t.Conditions);
@@ -405,6 +412,14 @@ export function pickCards(
   else if (section.startsWith('Opponent')) pool = scope.cards.filter((c) => c.side !== source.side);
   else pool = [...scope.cards];
   if (t.ExcludeSelf === true) pool = pool.filter((c) => c !== source);
+  if (kind === 'TTargetCardXMost') {
+    // The leftmost or rightmost of the Items its conditions keep (data: Fruit Press, "Destroy your leftmost Food");
+    // one the action can't affect is still the one it picks, not the next (assumed).
+    const sided = pool.filter((card) => matches(t.Conditions, card, scope));
+    const sign = t.TargetMode === 'RightMostCard' ? -1 : 1;
+    const [extreme] = sided.sort((a, b) => sign * (a.socket - b.socket));
+    return extreme !== undefined && (eligible === undefined || eligible(extreme)) ? [extreme] : [];
+  }
   pool = keep(pool);
   if (kind === 'TTargetCardSection') return pool;
   for (let i = pool.length - 1; i > 0; i--) {

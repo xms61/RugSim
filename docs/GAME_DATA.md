@@ -101,7 +101,7 @@ An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribu
 | `TTargetCardSection` | Every card in `TargetSection` (`SelfHand`, `OpponentHand`, `AllHands`, `SelfBoard`, ...), `ExcludeSelf` optional |
 | `TTargetCardRandom` | Random cards from a section; how many comes from the action |
 | `TTargetCardPositional` | By position from `Origin` (`Self`): `Neighbor`, `LeftCard`, `RightCard`, `AllLeftCards`, `AllRightCards`, with `IncludeOrigin` |
-| `TTargetCardXMost` | `LeftMostCard` or `RightMostCard` of a section |
+| `TTargetCardXMost` | `LeftMostCard` or `RightMostCard` of a section: the leftmost or rightmost of the cards its `Conditions` and `ExcludeSelf` keep (Fruit Press: "Destroy your leftmost Food"); always `SelfHand` in the data |
 | `TTargetCardTriggerSource`, `TTargetCardTriggerTarget` | The card that caused the trigger, or the one it acted on |
 | `TTargetPlayerRelative` | `Self` or `Opponent`, relative to the card's owner |
 | `TTargetPlayerAbsolute` | `Player`: the human player in a run. In a fight, treat it as the card's owner (inferred) |

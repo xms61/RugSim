@@ -145,6 +145,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A Repaired Item starts its cooldown again from 0 | assumed |
 | A Destroyed Item keeps the attributes it had when Destroyed, auras included, so its "when this is destroyed" effects read them; changes made to it while Destroyed wait until it is Repaired | assumed |
 | "All Items to the left/right" with a count of its own (`TargetCount` or a `*Targets` attribute) takes only the nearest that many, even when the nearest can't be affected (an immune Item stops Tractor Beam's Destroy) | data (Tractor Beam: "Destroy the next item to the right"), assumed (immune) |
+| "Your leftmost/rightmost Item" is the leftmost or rightmost of the Items its conditions keep, on its own Board; when the action can't affect it (immune to Destroy) the action does nothing rather than reach the next one | data (Fruit Press: "Destroy your leftmost Food"), assumed (immune) |
 | A random Freeze or Slow can pick an Item immune to it: it lasts 0 and still sets off "when you Freeze" or "when you Slow"; only a random Destroy skips immune Items | [bazaardb](https://bazaardb.gg/docs/mechanics) (Slow), assumed (Freeze, Destroy) |
 | `PercentFreezeReduction` and `PercentSlowReduction` shorten a Freeze or Slow by that share, before Flying halves what is left; Radiant has 100 of each | data (Radiant), assumed (the order) |
 | `Heated` and `Chilled` are states with no effect of their own: auras and timed changes give them, and Items react to them through conditions | data |
