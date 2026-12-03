@@ -219,6 +219,14 @@ const CRITTABLE = new Set([
   'TActionPlayerRegenApply',
 ]);
 const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply', 'TActionPlayerTempoApply']);
+/** "Do all of these": each of its `Actions` in turn. */
+const AND = 'TActionAnd';
+/** Whether a crit multiplies an action: one of the effects in `CRITTABLE`, or a "do all of these" holding one. */
+function crittable(action: unknown): boolean {
+  const a = (action ?? {}) as { $type?: unknown; Actions?: unknown };
+  if (a.$type === AND) return Array.isArray(a.Actions) && a.Actions.some(crittable);
+  return CRITTABLE.has(String(a.$type));
+}
 const TEMPO_GAIN_COOLDOWN_MS = 1000;
 /** Hidden tags that make an Item a Tempo card, which a player needs to gain Tempo over time. */
 const TEMPO_TAGS = ['Tempo', 'TempoReference'];
@@ -601,6 +609,21 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   if (names(body, 'TTargetCardTriggerTarget') && !triggerNames(trigger, NAMES_TARGET)) return TARGET_UNKNOWN;
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
+  if (type === AND) {
+    // Its own cost is paid once, for all of them, and a part's when that part runs; each is checked as an ability of
+    // its own. A part that transforms its Item, or changes an attribute outside "when used" (where the internal
+    // cooldown gives each Item its own lane), would be judged by the list as a whole, so those are reported.
+    const parts = listOf(action.Actions);
+    if (parts.length === 0) return 'an empty list of actions is not simulated yet';
+    if (parts.some((part) => part.$type === TRANSFORM)) return 'a transform among several actions is not simulated yet';
+    if (trigger?.$type !== 'TTriggerOnCardFired' && parts.some((part) => part.$type === MODIFY)) {
+      return 'an attribute change among several triggered actions is not simulated yet';
+    }
+    return firstProblem(
+      costProblem(action.Cost),
+      ...parts.map((part) => abilityProblem({ ...ability, Action: part }, attributes)),
+    );
+  }
   const cardTargeted =
     CARD_ACTIONS.has(type) ||
     type === MODIFY ||
@@ -648,14 +671,8 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     const issue = transformProblem(action);
     if (issue) return issue;
   }
-  const cost = action.Cost as Json | null | undefined;
-  if (cost != null) {
-    if (cost.$type !== 'TActionCostPlayerAttribute') return `cost ${String(cost.$type)} is not simulated yet`;
-    if (cost.PlayerAttributeType !== 'Tempo')
-      return `costs in ${String(cost.PlayerAttributeType)} are not simulated yet`;
-    const costIssue = valueProblem(cost.Value);
-    if (costIssue) return costIssue;
-  }
+  const costIssue = costProblem(action.Cost);
+  if (costIssue) return costIssue;
   const own = action.Value ?? action.ReferenceValue;
   const defaultAttribute = AMOUNT_BY_ACTION[type];
   return firstProblem(
@@ -671,6 +688,15 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
 }
 
 const listOf = (value: unknown): Json[] => (Array.isArray(value) ? (value as Json[]) : []);
+
+/** Why the engine can't pay an action's cost yet, or null: only Tempo costs run. */
+function costProblem(value: unknown): string | null {
+  const cost = value as Json | null | undefined;
+  if (cost == null) return null;
+  if (cost.$type !== 'TActionCostPlayerAttribute') return `cost ${String(cost.$type)} is not simulated yet`;
+  if (cost.PlayerAttributeType !== 'Tempo') return `costs in ${String(cost.PlayerAttributeType)} are not simulated yet`;
+  return valueProblem(cost.Value);
+}
 
 /** A transform's one spawn group and its one filter, which `transformProblem` has checked are there. */
 function spawnOf(action: Json): { spawn: Json; group: Json; filter: Json } {
@@ -839,9 +865,7 @@ export function simulateFight(input: FightInput): FightResult {
     enchantment: card.enchantment ?? null,
     canCrit:
       canCritNow(card.attributes) &&
-      card.abilityIds.some((id) =>
-        CRITTABLE.has(String(((card.abilities[id] as Json | undefined)?.Action as Json | undefined)?.$type)),
-      ),
+      card.abilityIds.some((id) => crittable((card.abilities[id] as Json | undefined)?.Action)),
     attributes: { ...card.attributes },
   });
 
@@ -1209,6 +1233,13 @@ export function simulateFight(input: FightInput): FightResult {
       }
     }
     const type = String(action.$type);
+    if (type === AND) {
+      // Each in turn, as if it were the ability, its prerequisites checked; a part with a cost of its own pays it when
+      // it runs, or is skipped (data: Amp). The rest still happen when an earlier one Destroys its Item (data: Sunlight
+      // Vault Destroys itself first).
+      for (const part of listOf(action.Actions)) apply(source, part, null, crit, t, change, about);
+      return;
+    }
     // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
     const raw = amountOf(source, action, scope);
     const base = type === MODIFY ? raw : Math.max(0, raw);
@@ -1919,7 +1950,7 @@ export function simulateFight(input: FightInput): FightResult {
     } else {
       // A triggered ability rolls its own crit only when its effect is one a crit multiplies (assumed), and its
       // "when it crits" triggers follow the effect.
-      const crit = CRITTABLE.has(String(effect.ability.action.$type)) && rollCrit(effect.source);
+      const crit = crittable(effect.ability.action) && rollCrit(effect.source);
       const prerequisites = effect.checked ? null : effect.ability.prerequisites;
       apply(effect.source, effect.ability.action, prerequisites, crit, t, effect.change, effect.about);
       if (crit) emit('TTriggerOnCardCritted', effect.source, t);
