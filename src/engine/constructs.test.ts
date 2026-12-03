@@ -303,12 +303,13 @@ describe('sections', () => {
 
 describe('attributes the engine does not read', () => {
   it('are reported in auras and conditions instead of silently doing nothing', () => {
-    const crit = {
+    // "This does not charge naturally unless you are Enraged" (Tree Club), which the engine doesn't read yet.
+    const disabled = {
       Action: {
         $type: 'TAuraActionCardModifyAttribute',
-        AttributeType: 'DamageCrit',
+        AttributeType: 'CooldownDisabled',
         Operation: 'Add',
-        Value: fixed(100),
+        Value: fixed(1),
         Target: selfCard,
       },
     };
@@ -321,11 +322,11 @@ describe('attributes the engine does not read', () => {
       }),
     );
     const cards = [
-      card('a', { auras: { '0': { Id: '0', ...crit } }, auraIds: ['0'] }),
+      card('a', { auras: { '0': { Id: '0', ...disabled } }, auraIds: ['0'] }),
       card('b', { socket: 1, auras: { '0': { Id: '0', ...hasted } }, auraIds: ['0'] }),
     ];
     expect(run(cards).unsupported).toEqual([
-      { cardKey: 'a', ability: 'aura 0', reason: 'aura on attribute DamageCrit is not simulated yet' },
+      { cardKey: 'a', ability: 'aura 0', reason: 'aura on attribute CooldownDisabled is not simulated yet' },
       { cardKey: 'b', ability: 'aura 0', reason: 'attribute Haste is not simulated yet' },
     ]);
   });

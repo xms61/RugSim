@@ -79,6 +79,7 @@ const READ_ATTRIBUTES = new Set([
   'FlatCooldownReduction',
   'PercentCooldownReduction',
   'CritChance',
+  'DamageCrit',
   'Multicast',
   'DamageAmount',
   'HealAmount',

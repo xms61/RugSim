@@ -52,6 +52,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Rule | Source |
 | :-- | :-- |
 | A crit multiplies Damage, Heal, Shield, Regen, Burn and Poison by `CritPercentMultiplier` (200%, so double) | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics), data (200%) |
+| Crit Damage (`DamageCrit`, "This has double Crit Damage") adds its points to the multiplier of a crit's Damage, and of nothing else: Cutlass's +100 makes its crits ×3, and two sources add up to ×4. Burn, Poison, Shield, Heal and Regen on the same crit stay ×2 | owner (2026-12-03), data (Cutlass: +100), [researched](https://mobalytics.gg/the-bazaar/builds/solo-cutlass-vanessa) (two sources on Cutlass gave ×4, a player's test from 2024) |
 | Only Items with a cooldown can crit | owner (2026-12-02), [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | Each use, and each Multicast hit, rolls for a crit once, against its `CritChance` | [bazaardb](https://bazaardb.gg/docs/mechanics) |
 | A triggered ability on an Item with a cooldown rolls its own crit against that Item's `CritChance` when it goes off, but only if its effect is one a crit multiplies (Damage, Heal, Shield, Regen, Burn or Poison); a triggered Charge, Haste or attribute change never crits. "When it crits" triggers go off after the effect that crit, and after a use's own effects and "when used" triggers | assumed |

@@ -46,7 +46,7 @@ Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPl
 Card attributes live in a tier's `Attributes` and change during a fight. Data unless noted:
 - Times are milliseconds: `CooldownMax`, `HasteAmount`, `SlowAmount`, `FreezeAmount`, `ChargeAmount`, `FlatCooldownReduction`, and duration-like `Custom_N` values (Dive Weights' `Custom_0: 1000` reads as "1 second" in its tooltip).
 - Percentages are whole numbers: `CritChance` 50 is 50%; `PercentCooldownReduction`, `PercentSlowReduction`, `PercentFreezeReduction`, `PercentDamageReduction`.
-- `DamageCrit` adds percentage points to the crit multiplier (Cutlass: +100 with the tooltip "double Crit Damage"); the base multiplier is the game mode's `CritPercentMultiplier`, 200 (inferred).
+- `DamageCrit` adds percentage points to the crit multiplier for Damage only (Cutlass: +100 with the tooltip "double Crit Damage", so its crits deal ×3; owner, 2026-12-03); the base multiplier is the game mode's `CritPercentMultiplier`, 200.
 - `Multicast` is how many hits one full cooldown gives, 0.25 s apart; each hit is a use of its own (bazaardb.gg).
 - `AmmoMax` is how many uses an Item has before it must be Reloaded; `Ammo`, in conditions and values, is how many it has left (data: Meat's "when this runs out of Ammo" tests `Ammo` = 0). A `ReloadAmount` of 99 means to full.
 - `Custom_0` to `Custom_12` are per-item counters and parameters; only the item's own abilities and tooltips give them meaning.

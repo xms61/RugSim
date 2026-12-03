@@ -1290,7 +1290,10 @@ export function simulateFight(input: FightInput): FightResult {
     // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
     const raw = amountOf(source, action, scope);
     const base = type === MODIFY ? raw : Math.max(0, raw);
-    const amount = crit && CRITTABLE.has(type) ? (base * constants.critPercentMultiplier) / 100 : base;
+    // Crit Damage adds its points to a crit's multiplier, and only for Damage (owner).
+    const critPercent =
+      constants.critPercentMultiplier + (type === 'TActionPlayerDamage' ? (source.view.attributes.DamageCrit ?? 0) : 0);
+    const amount = crit && CRITTABLE.has(type) ? (base * critPercent) / 100 : base;
     const stats = byCard[source.card.key] as CardStats;
     const cardKey = source.card.key;
     if (FLYING_ACTIONS.has(type)) {
