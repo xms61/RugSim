@@ -155,6 +155,7 @@ const VALUES = new Set([
   'TReferenceValueUniqueCardCount',
   'TReferenceValueCardAttributeAggregate',
   'TReferenceValueAttributeChange',
+  'TReferenceValueCardTagCount',
 ]);
 
 const CARD_TARGETS = new Set([
@@ -240,6 +241,9 @@ export function valueProblem(value: unknown): string | null {
   if (!v) return null;
   const type = String(v.$type);
   if (!VALUES.has(type)) return `value ${type} is not simulated yet`;
+  if (type === 'TReferenceValueCardTagCount' && v.Distinct !== true) {
+    return 'counting Types other than once each is not simulated yet';
+  }
   if (type === 'TReferenceValueCardAttribute' || type === 'TReferenceValueCardAttributeAggregate') {
     if (!isReadAttribute(v.AttributeType)) return `attribute ${String(v.AttributeType)} is not simulated yet`;
   }
@@ -436,6 +440,10 @@ export function resolveValue(value: unknown, scope: Scope): number | null {
       break;
     case 'TReferenceValueCardCount':
       amount = pickCards(v.Target, scope, Number.POSITIVE_INFINITY).length;
+      break;
+    case 'TReferenceValueCardTagCount':
+      // Each Type once, however many of the Items have it (data: every count in the game is `Distinct`).
+      amount = new Set(pickCards(v.Target, scope, Number.POSITIVE_INFINITY).flatMap((c) => c.tags)).size;
       break;
     case 'TReferenceValueUniqueCardCount':
       amount = new Set(pickCards(v.Target, scope, Number.POSITIVE_INFINITY).map((c) => c.templateId)).size;

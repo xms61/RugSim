@@ -36,6 +36,10 @@ export interface Card {
   tooltips: { text: string; type: string }[];
   /** `Always`: in shops. `GuidOnly`: only from Monsters, quests or other Items. `Never`: the game's test cards. */
   spawning: string;
+  /** A run-only ability gives the card Types (Vat of Acid: "When you sell an item, this gains that item's types"). */
+  gainsTypesInRun: boolean;
+  /** A run-only ability gives other cards Types (Photo Booth: "permanently add a random Type to your Friends"). */
+  givesTypesInRun: boolean;
 }
 
 export interface MonsterItem {
@@ -161,11 +165,60 @@ function isRunOnly(ability: unknown): boolean {
   return typeof trigger === 'string' && (RUN_ONLY_TRIGGERS.has(trigger) || trigger.startsWith('TTriggerOnEncounter'));
 }
 
+/** Whether a trigger only ever fires outside a fight, an or-trigger when all of its triggers do. */
+function firesOnlyInRun(trigger: unknown): boolean {
+  const t = asObject(trigger);
+  if (t.$type === 'TTriggerOr') {
+    const inner = asArray(t.Triggers);
+    return inner.length > 0 && inner.every(firesOnlyInRun);
+  }
+  return isRunOnly({ Trigger: t });
+}
+
+/** Whether an action gives the card it is on Types. */
+function givesItselfTypes(action: unknown): boolean {
+  const a = asObject(action);
+  return String(a.$type).startsWith('TActionCardAddTags') && asObject(a.Target).$type === 'TTargetCardSelf';
+}
+
+/** Whether one of the card's run-only abilities gives other cards Types. */
+function givesTypesInRun(raw: Json): boolean {
+  return Object.values(asObject(raw.Abilities)).some((ability) => {
+    const action = asObject(asObject(ability).Action);
+    return (
+      firesOnlyInRun(asObject(ability).Trigger) &&
+      String(action.$type).startsWith('TActionCardAddTags') &&
+      asObject(action.Target).$type !== 'TTargetCardSelf'
+    );
+  });
+}
+
+/**
+ * Whether the card gives itself Types outside a fight: a run-only ability (Vat of Acid), or a quest's completion
+ * effect or reward (Jabalian Totem, Tour Bus).
+ */
+function gainsTypesInRun(raw: Json): boolean {
+  const byAbility = Object.values(asObject(raw.Abilities)).some(
+    (ability) => firesOnlyInRun(asObject(ability).Trigger) && givesItselfTypes(asObject(ability).Action),
+  );
+  const byQuest = asArray(raw.Quests).some((quest) =>
+    asArray(asObject(quest).Entries).some((entry) => {
+      const e = asObject(entry);
+      const effects = Object.values(asObject(e.CompletionEffects));
+      return (
+        effects.some((effect) => givesItselfTypes(asObject(effect).Action)) ||
+        asArray(asObject(e.Reward).Tags).length > 0
+      );
+    }),
+  );
+  return byAbility || byQuest;
+}
+
 /** Fight abilities only, noise removed. */
 function fightAbilities(abilities: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [id, ability] of Object.entries(asObject(abilities))) {
-    if (!isRunOnly(ability)) out[id] = stripNoise(ability);
+    if (!firesOnlyInRun(asObject(ability).Trigger)) out[id] = stripNoise(ability);
   }
   return out;
 }
@@ -208,6 +261,8 @@ function toCard(raw: Json): Card {
     enchantments,
     tooltips: tooltipsOf(localization),
     spawning: typeof raw.SpawningEligibility === 'string' ? raw.SpawningEligibility : 'Always',
+    gainsTypesInRun: gainsTypesInRun(raw),
+    givesTypesInRun: givesTypesInRun(raw),
   };
 }
 

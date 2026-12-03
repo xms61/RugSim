@@ -18,6 +18,8 @@ function card(id: string, name: string, extra: Partial<Card> = {}): Card {
     enchantments: {},
     tooltips: [],
     spawning: 'Always',
+    gainsTypesInRun: false,
+    givesTypesInRun: false,
     ...extra,
   };
 }

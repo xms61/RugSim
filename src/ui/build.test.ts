@@ -18,6 +18,8 @@ function card(id: string, size: Card['size'], tiers: Card['startingTier'][] = ['
     enchantments: {},
     tooltips: [],
     spawning: 'Always',
+    gainsTypesInRun: false,
+    givesTypesInRun: false,
   };
 }
 

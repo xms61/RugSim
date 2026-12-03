@@ -21,7 +21,7 @@ Each fact below is marked by where it comes from: **data** (read straight from t
 Every JSON object that has a kind carries it in `$type` (`TCardItem`, `TActionPlayerDamage`, `TTargetCardSelf`, ...). The engine dispatches on `$type`.
 
 ## The importer
-`npm run import-data` reads `GameData.db` (the default path above, or one passed after `--`) and writes `data/game-data.json`, which git ignores. It keeps items, skills, Monsters, combat encounters, level-up health and the combat constants, drops client-only keys (`VFXConfig`, `TranslationKey`, `InternalDescription`, `MigrationData`, art and audio keys) and abilities whose trigger is run-only, reduces every tooltip, enchantments' included, to its text and type, and prints a line for each row it skips. On 2026-12-01 it wrote 1,453 items, 582 skills, 179 Monsters and 178 combat encounters (about 16 MB) and skipped 21 Monster Items (17 with no card, mostly in test templates, and 4 that overlap or run past socket 9) and 6 combat encounters whose Monster isn't in the data. The transform is `src/data/gameData.ts`; its tests use hand-written fixtures.
+`npm run import-data` reads `GameData.db` (the default path above, or one passed after `--`) and writes `data/game-data.json`, which git ignores. It keeps items, skills, Monsters, combat encounters, level-up health and the combat constants, drops client-only keys (`VFXConfig`, `TranslationKey`, `InternalDescription`, `MigrationData`, art and audio keys) and abilities whose trigger is run-only (an or-trigger when all of its triggers are), marks a card that gives itself Types outside a fight, by a run-only ability or a quest's completion effect or reward (`gainsTypesInRun`: Vat of Acid, Hydraulic Press, Caracal, Wig Closet, Jabalian Totem, Tour Bus, Waystones) and a card whose run-only abilities give other cards Types (`givesTypesInRun`: Photo Booth, Mysterious Crystal), reduces every tooltip, enchantments' included, to its text and type, and prints a line for each row it skips. On 2026-12-01 it wrote 1,453 items, 582 skills, 179 Monsters and 178 combat encounters (about 16 MB) and skipped 21 Monster Items (17 with no card, mostly in test templates, and 4 that overlap or run past socket 9) and 6 combat encounters whose Monster isn't in the data. The transform is `src/data/gameData.ts`; its tests use hand-written fixtures.
 
 ## Cards: items and skills
 `cards` holds every card kind; the simulator needs `TCardItem` and `TCardSkill`. Encounters, events and other `TCardEncounter*` cards are run content, described under [Run content](#run-content).
@@ -124,7 +124,7 @@ Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, 
 | `TReferenceValueCardAttribute` | `AttributeType` of the `Target` card; a null target is the card itself |
 | `TReferenceValuePlayerAttribute` | `AttributeType` of the `Target` player |
 | `TReferenceValueCardCount`, `UniqueCardCount` | How many cards the `Target` picks |
-| `TReferenceValueCardTagCount` | How many tags the target cards have (`Distinct`) |
+| `TReferenceValueCardTagCount` | How many different tags (Types) the target cards have between them; every one in the data is `Distinct` |
 | `TReferenceValueCardAttributeAggregate` | The sum of an attribute over the target cards |
 | `TReferenceValueAttributeChange` | How much the attribute changed in the trigger that fired |
 | `TReferenceValue*Unscaled` | Unknown: probably the attribute before auras scale it |

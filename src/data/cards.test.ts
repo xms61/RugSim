@@ -25,6 +25,8 @@ const katana: Card = {
   enchantments: {},
   tooltips: [{ text: 'Deal {ability.0} Damage', type: 'Active' }],
   spawning: 'Always',
+  gainsTypesInRun: false,
+  givesTypesInRun: false,
 };
 
 const puffer: Card = {

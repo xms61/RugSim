@@ -54,6 +54,14 @@ function blade() {
         Trigger: { $type: 'TTriggerOnEncounterSelected' },
         Action: { $type: 'TActionPlayerModifyAttribute', AttributeType: 'Gold' },
       },
+      '3': {
+        Id: '3',
+        Trigger: {
+          $type: 'TTriggerOr',
+          Triggers: [{ $type: 'TTriggerOnCardPurchased' }, { $type: 'TTriggerOnCardUpgraded' }],
+        },
+        Action: { $type: 'TActionCardAddTagsRandom', Target: { $type: 'TTargetCardSelf' } },
+      },
     },
     Auras: {},
     Enchantments: {
@@ -235,6 +243,67 @@ describe('transformGameData', () => {
     expect(Object.keys(item?.abilities ?? {})).toEqual(['0']);
     expect(item?.tiers.Bronze?.abilityIds).toEqual(['0']);
     expect(item?.tiers.Silver?.abilityIds).toEqual(['0']);
+  });
+
+  it('marks a card that gives itself Types outside a fight, an or-trigger included (Caracal)', () => {
+    const { data } = transformGameData(tables());
+    expect(data.items[0]?.gainsTypesInRun).toBe(true);
+    expect(data.skills.length).toBeGreaterThan(0);
+    expect(data.skills.every((s) => !s.gainsTypesInRun)).toBe(true);
+  });
+
+  it('keeps an or-trigger that can fire in a fight', () => {
+    const either = {
+      ...blade(),
+      Abilities: {
+        '0': {
+          Id: '0',
+          Trigger: {
+            $type: 'TTriggerOr',
+            Triggers: [{ $type: 'TTriggerOnCardPurchased' }, { $type: 'TTriggerOnCardFired' }],
+          },
+          Action: { $type: 'TActionPlayerDamage' },
+        },
+      },
+    };
+    const { data } = transformGameData(tables({ cards: [either] }));
+    expect(Object.keys(data.items[0]?.abilities ?? {})).toEqual(['0']);
+  });
+
+  it('marks Types given in the run to the card itself apart from those given to others (Mysterious Crystal)', () => {
+    const crystal = {
+      ...blade(),
+      Abilities: {
+        '0': {
+          Id: '0',
+          Trigger: { $type: 'TTriggerOnCardSold' },
+          Action: {
+            $type: 'TActionCardAddTagsRandom',
+            Target: { $type: 'TTargetCardXMost', TargetMode: 'LeftMostCard' },
+          },
+        },
+      },
+    };
+    const { data } = transformGameData(tables({ cards: [crystal] }));
+    expect(data.items[0]?.gainsTypesInRun).toBe(false);
+    // It gives them to another (Photo Booth).
+    expect(data.items[0]?.givesTypesInRun).toBe(true);
+    const { data: plain } = transformGameData(tables());
+    expect(plain.items[0]?.givesTypesInRun).toBe(false);
+  });
+
+  it('marks Types a quest gives the card (Jabalian Totem, Tour Bus)', () => {
+    const quest = (entry: Record<string, unknown>) => ({ ...blade(), Abilities: {}, Quests: [{ Entries: [entry] }] });
+    const effect = {
+      CompletionEffects: {
+        ce1: { Action: { $type: 'TActionCardAddTagsRandom', Target: { $type: 'TTargetCardSelf' } } },
+      },
+    };
+    const reward = { Reward: { Tags: ['Core'] } };
+    const plain = { Reward: { Tags: [] }, CompletionEffects: {} };
+    const marks = (entry: Record<string, unknown>) =>
+      transformGameData(tables({ cards: [quest(entry)] })).data.items[0]?.gainsTypesInRun;
+    expect([marks(effect), marks(reward), marks(plain)]).toEqual([true, true, false]);
   });
 
   it('places Monster Items by socket and reads their level, health and Skills', () => {

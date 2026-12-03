@@ -43,6 +43,10 @@ export interface FightCard {
   hiddenTags?: string[];
   templateId?: string;
   enchantment?: string | null;
+  /** The card gives itself Types in the run (`Card.gainsTypesInRun`), which a Fight can't know yet. */
+  gainsTypesInRun?: boolean;
+  /** The card gives other cards Types in the run (`Card.givesTypesInRun`: Photo Booth). */
+  givesTypesInRun?: boolean;
 }
 
 export interface Fighter {
@@ -263,6 +267,9 @@ const CARD_PERFORMED = new Set(
   ['Slow', 'Haste', 'Freeze', 'Charge', 'Reload'].map((k) => `TTriggerOnCardPerformed${k}`),
 );
 const RELOAD = 'TActionCardReload';
+/** Auras that give Items Types: those listed, or those of other Items. */
+const ADD_TAGS = 'TAuraActionCardAddTagsList';
+const ADD_TAGS_BY_SOURCE = 'TAuraActionCardAddTagsBySource';
 /** "Use this item". */
 const FORCE_USE = 'TActionCardForceUse';
 /** "When an Item's attribute changes": its Flying, a Freeze, Slow or Haste landing, or an effect changing a value. */
@@ -486,6 +493,43 @@ function names(node: unknown, kind: string): boolean {
   return json.$type === kind || origin || Object.values(json).some((n) => names(n, kind));
 }
 
+/** Every piece of JSON of a kind inside a node. */
+function nodesOf(node: unknown, kind: string): Json[] {
+  if (Array.isArray(node)) return node.flatMap((n) => nodesOf(n, kind));
+  if (node === null || typeof node !== 'object') return [];
+  const json = node as Json;
+  const inner = Object.values(json).flatMap((n) => nodesOf(n, kind));
+  return json.$type === kind ? [json, ...inner] : inner;
+}
+
+/**
+ * Why an Item's Types can't be known in a Fight, or null. Types gained in the run aren't part of a Build yet, so an
+ * Item that gains them can't count its own, an Item can't count or take another's while one on its Board gains them,
+ * and no Item can count or take Types on a Board where one gives others Types (data: `gainsTypesInRun`,
+ * `givesTypesInRun`).
+ */
+function runTypesProblem(card: FightCard, board: readonly FightCard[]): string | null {
+  const body = [
+    ...card.abilityIds.map((id) => card.abilities[id]),
+    ...(card.auraIds ?? []).map((id) => card.auras?.[id]),
+  ];
+  const counts = nodesOf(body, 'TReferenceValueCardTagCount');
+  const takes = nodesOf(body, ADD_TAGS_BY_SOURCE).length > 0;
+  const reads = counts.length > 0 || takes;
+  if (reads && (card.gainsTypesInRun || card.givesTypesInRun)) {
+    return 'this Item gains Types in the run, which a Build cannot set yet, so its count of Types is unknown';
+  }
+  const readsOthers = takes || counts.some((count) => (count.Target as Json | null)?.$type !== 'TTargetCardSelf');
+  const others = board.filter((other) => other !== card);
+  if (
+    (readsOthers && others.some((other) => other.gainsTypesInRun)) ||
+    (reads && others.some((other) => other.givesTypesInRun))
+  ) {
+    return 'another Item on this Board gains Types in the run, which a Build cannot set yet, so the Types this Item reads are unknown';
+  }
+  return null;
+}
+
 /** Triggers that know the Item that set them off, and the Item they were about. */
 const NAMES_SOURCE = new Set([
   CARD_CHANGED,
@@ -608,6 +652,17 @@ function auraProblem(aura: Json): string | null {
     if (!OPERATIONS.has(String(action.Operation)))
       return `aura operation ${String(action.Operation)} is not simulated yet`;
     if (target?.$type === 'TTargetCardRandom') return 'random aura targets are not simulated yet';
+  } else if (type === ADD_TAGS) {
+    if (!Array.isArray(action.Tags)) return 'an aura giving no list of Types is not simulated yet';
+    if (target?.$type === 'TTargetCardRandom') return 'random aura targets are not simulated yet';
+  } else if (type === ADD_TAGS_BY_SOURCE) {
+    if (target?.$type === 'TTargetCardRandom') return 'random aura targets are not simulated yet';
+    // The stash holds no cards in a Fight, so the Types it would give are unknown (Hunter's Pack, Beast of Burden).
+    if (String((action.Source as Json | null)?.TargetSection ?? '').includes('Stash')) {
+      return "taking the Types of your stash is not simulated yet: a Fight doesn't hold the stash";
+    }
+    const problem = targetProblem(action.Source, true);
+    if (problem) return problem;
   } else if (type === 'TAuraActionPlayerModifyAttribute') {
     if (!PLAYER_AURA_ATTRIBUTES.has(String(action.AttributeType)))
       return `player aura on ${String(action.AttributeType)} is not simulated yet`;
@@ -618,7 +673,7 @@ function auraProblem(aura: Json): string | null {
   }
   return firstProblem(
     prerequisitesProblem(aura.Prerequisites),
-    targetProblem(target, type === 'TAuraActionCardModifyAttribute'),
+    targetProblem(target, type !== 'TAuraActionPlayerModifyAttribute'),
     valueProblem(action.Value),
   );
 }
@@ -699,6 +754,8 @@ export function simulateFight(input: FightInput): FightResult {
           else triggered.push({ ability: entry, trigger });
         }
       }
+      const typesProblem = runTypesProblem(card, input[side].cards);
+      if (typesProblem) unsupported.push({ cardKey: card.key, ability: 'types', reason: typesProblem });
       const view: CardView = {
         key: card.key,
         side,
@@ -805,14 +862,44 @@ export function simulateFight(input: FightInput): FightResult {
   };
 
   /** Recomputes every card's attributes from its tier's and the auras that hold now: adds, then multiplies. */
+  /**
+   * A lower AmmoMax cuts Ammo but leaves no debt for a later Reload to pay off (assumed). Judged once the auras have
+   * settled: a pass on the way there may see a lower AmmoMax, since Types are built up again on each update.
+   */
+  const settleAmmo = () => {
+    for (const state of cards) {
+      const ammoMax = state.view.attributes.AmmoMax ?? 0;
+      if (!state.destroyed && ammoMax > 0) state.ammoSpent = Math.min(state.ammoSpent, ammoMax);
+    }
+  };
+
   const applyAuras = () => {
+    // Types given by auras are built up again from each Item's own, so a Type whose giver is gone isn't kept alive
+    // by two Items that take each other's (Cauldron and Cargo Shorts).
+    for (const state of cards) if (!state.destroyed) state.view.tags = state.card.tags ?? [];
     for (let pass = 0; pass < AURA_PASSES; pass++) {
       const adds = new Map<CardState, Record<string, number>>();
       const multiplies = new Map<CardState, Record<string, number>>();
+      const tagged = new Map<CardState, Set<string>>();
       for (const aura of cardAuras) {
         if (aura.source.destroyed) continue;
         const scope = scopeOf(aura.source);
         if (!prerequisitesHold(aura.prerequisites, scope)) continue;
+        const type = String(aura.action.$type);
+        if (type === ADD_TAGS || type === ADD_TAGS_BY_SOURCE) {
+          // The Types given follow the Board, Types other auras gave included, until they settle (assumed).
+          const given =
+            type === ADD_TAGS
+              ? (aura.action.Tags as unknown[]).map(String)
+              : pickCards(aura.action.Source, scope, Number.POSITIVE_INFINITY).flatMap((v) => v.tags);
+          for (const view of pickCards(aura.action.Target, scope, Number.POSITIVE_INFINITY)) {
+            const target = stateOf.get(view) as CardState;
+            const set = tagged.get(target) ?? new Set<string>();
+            for (const tag of given) set.add(tag);
+            tagged.set(target, set);
+          }
+          continue;
+        }
         const value = resolveValue(aura.action.Value, scope) ?? 0;
         const attribute = String(aura.action.AttributeType);
         for (const view of pickCards(aura.action.Target, scope, Number.POSITIVE_INFINITY)) {
@@ -840,18 +927,23 @@ export function simulateFight(input: FightInput): FightResult {
           next[attribute] = (next[attribute] ?? ATTRIBUTE_DEFAULTS[attribute] ?? 0) * value;
         }
         const ammoMax = next.AmmoMax ?? 0;
-        if (ammoMax > 0) {
-          // A lower AmmoMax cuts Ammo but leaves no debt for a later Reload to pay off (assumed).
-          state.ammoSpent = Math.min(state.ammoSpent, ammoMax);
-          next.Ammo = Math.min(ammoMax, Math.max(0, ammoMax - state.ammoSpent));
-        }
+        if (ammoMax > 0) next.Ammo = Math.min(ammoMax, Math.max(0, ammoMax - state.ammoSpent));
         if (!sameAttributes(next, state.view.attributes)) {
           state.view.attributes = next;
           changed = true;
         }
+        const tags = [...new Set([...(state.card.tags ?? []), ...(tagged.get(state) ?? [])])];
+        if ([...tags].sort().join('|') !== [...state.view.tags].sort().join('|')) {
+          state.view.tags = tags;
+          changed = true;
+        }
       }
-      if (!changed) return;
+      if (!changed) {
+        settleAmmo();
+        return;
+      }
     }
+    settleAmmo();
     if (!unsettledReported && cardAuras.length > 0) {
       unsettledReported = true;
       const first = cardAuras[0] as Aura;

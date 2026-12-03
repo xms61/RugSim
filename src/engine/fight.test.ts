@@ -187,14 +187,15 @@ describe('simulateFight', () => {
   });
 
   it('reports an aura kind it cannot run yet', () => {
+    // Made up: the engine runs every aura kind in the data now.
     const glow = {
       ...blade('glow'),
-      auras: { '0': { Id: '0', Action: { $type: 'TAuraActionCardAddTagsList' } } },
+      auras: { '0': { Id: '0', Action: { $type: 'TAuraActionCardUnknown' } } },
       auraIds: ['0'],
     };
     const result = simulateFight({ player: dummy(1000, [glow]), enemy: dummy(1000), constants, seed: 1, maxMs: 100 });
     expect(result.unsupported).toEqual([
-      { cardKey: 'glow', ability: 'aura 0', reason: 'aura action TAuraActionCardAddTagsList is not simulated yet' },
+      { cardKey: 'glow', ability: 'aura 0', reason: 'aura action TAuraActionCardUnknown is not simulated yet' },
     ]);
   });
 });
