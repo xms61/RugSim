@@ -151,6 +151,8 @@ export type EventKind =
   | 'heal'
   | 'lifesteal'
   | 'regen'
+  | 'burnRemove'
+  | 'poisonRemove'
   | 'haste'
   | 'slow'
   | 'freeze'
@@ -222,7 +224,17 @@ const CRITTABLE = new Set([
   'TActionPlayerHeal',
   'TActionPlayerRegenApply',
 ]);
-const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply', 'TActionPlayerTempoApply']);
+/** "Cleanse your Burn / Poison": what each takes off, by the stack it takes from. */
+const REMOVALS: Record<string, 'Burn' | 'Poison'> = {
+  TActionPlayerBurnRemove: 'Burn',
+  TActionPlayerPoisonRemove: 'Poison',
+};
+const PLAYER_ACTIONS = new Set([
+  ...CRITTABLE,
+  'TActionPlayerRageApply',
+  'TActionPlayerTempoApply',
+  ...Object.keys(REMOVALS),
+]);
 /** "Do all of these": each of its `Actions` in turn. */
 const AND = 'TActionAnd';
 /** Whether a crit multiplies an action: one of the effects in `CRITTABLE`, or a "do all of these" holding one. */
@@ -1543,6 +1555,25 @@ export function simulateFight(input: FightInput): FightResult {
         applyAuras();
         event('tempo', amount);
         playerChanged(side, 'Tempo', 'Gain', amount, t, source);
+      } else if (type in REMOVALS) {
+        // Its amount often reads the stack itself ("Cleanse half your Burn": an aura sets it to half the player's
+        // Burn), so it reads it as it is now, Burn added earlier this moment included (data: Yarrow Paste).
+        applyAuras();
+        const attribute = REMOVALS[type] as 'Burn' | 'Poison';
+        const stack = attribute === 'Burn' ? target.burn : target.poison;
+        const removed = Math.min(Math.max(0, amountOf(source, action, scope)), stack.total);
+        scaleStack(stack, stack.total - removed);
+        // A crit never multiplies it, so its event doesn't carry the use's crit.
+        events.push({
+          t,
+          kind: attribute === 'Burn' ? 'burnRemove' : 'poisonRemove',
+          by: source.side,
+          cardKey,
+          target: side,
+          amount: removed,
+          crit: false,
+        });
+        if (removed > 0) playerChanged(side, attribute, 'Loss', removed, t, source);
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
         target.regen += amount;

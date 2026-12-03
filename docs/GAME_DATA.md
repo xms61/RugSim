@@ -73,6 +73,8 @@ Most actions name no amount and use the card's own attribute (inferred from the 
 
 Player actions can instead carry a `ReferenceValue`; card actions a `Value` and a `TargetCount`. Both override the defaults. A `TargetCount` or targets attribute applies only to random and section targets; with no count, a random target picks one card (inferred).
 
+"Cleanse" amounts come from the player's stack: the tier sets `BurnRemoveAmount` or `PoisonRemoveAmount` to 0, and an aura on the Item itself raises it to the player's Burn or Poison (`TReferenceValuePlayerAttribute`) times 0.5 for "Cleanse half your Burn" (Yarrow Paste, Cooling Fan) or times 1 for "Cleanse all" (Sparring Partner). Oinkment has a `TActionPlayerBurnRemove` with no amount and no tooltip line, so it removes nothing.
+
 ### Tooltip placeholders
 `{ability.N}` is ability N's amount, and `{ability.N.targets}` its target count. `{aura.N}` is aura N's value and `{aura.N.mod}` its modifier. `{TempoCost}` and `{custom_N}` name attributes. Times show in seconds, so divide ms by 1,000 (inferred from "Haste an item {ability.0} second(s)" with `HasteAmount: 2000`).
 
