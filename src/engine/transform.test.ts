@@ -230,6 +230,52 @@ describe('a copy of another Item (Mirror)', () => {
   });
 });
 
+describe('Tiny (the real Mirror)', () => {
+  const sized = (size: string) => ({
+    ...left,
+    Conditions: { $type: 'TCardConditionalSize', Sizes: [size], IsNot: false },
+  });
+  const tiny = (operator: string) => ({
+    $type: 'TPrerequisiteCardCount',
+    Subject: {
+      $type: 'TTargetCardSelf',
+      Conditions: {
+        $type: 'TCardConditionalAttribute',
+        Attribute: 'Tiny',
+        ComparisonOperator: operator,
+        ComparisonValue: fixed(0),
+      },
+    },
+    Comparison: 'Equal',
+    Amount: 1,
+  });
+  /** A Medium Mirror copies a Medium Item to its left; a Tiny one, a Small Item. */
+  const realMirror = (attributes: Record<string, number>) =>
+    card(
+      'mirror',
+      2,
+      { CooldownMax: 3000, ...attributes },
+      [
+        { ...transform(self, copyOf(sized('Medium'))), Prerequisites: [tiny('Equal')] },
+        { ...transform(self, copyOf(sized('Small'))), Prerequisites: [tiny('GreaterThan')] },
+      ],
+      { size: 'Medium', width: 2 },
+    );
+  const big = card('big', 0, { CooldownMax: 60000 }, [], { size: 'Medium', width: 2 });
+  const small = card('small', 0, { CooldownMax: 60000 }, []);
+
+  it('is not Tiny unless the Build says so', () => {
+    const result = run([big, realMirror({})], [], 3000);
+    expect(result.unsupported).toEqual([]);
+    expect(transforms(result)).toEqual([[3000, 'mirror', 'big']]);
+  });
+
+  it('is Tiny when the Build sets it', () => {
+    const result = run([small, { ...realMirror({ Tiny: 1 }), socket: 1 }], [], 3000);
+    expect(transforms(result)).toEqual([[3000, 'mirror', 'small']]);
+  });
+});
+
 describe('a card the data names (Virus, Blender)', () => {
   it('keeps the tier and Enchantment of the Item it replaces, and starts its cooldown afresh', () => {
     const victim = card('victim', 0, { CooldownMax: 1500, DamageAmount: 50 }, [damage], {

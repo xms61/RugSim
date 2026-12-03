@@ -50,7 +50,7 @@ Card attributes live in a tier's `Attributes` and change during a fight. Data un
 - `Multicast` is how many hits one full cooldown gives, 0.25 s apart; each hit is a use of its own (bazaardb.gg).
 - `AmmoMax` is how many uses an Item has before it must be Reloaded; `Ammo`, in conditions and values, is how many it has left (data: Meat's "when this runs out of Ammo" tests `Ammo` = 0). A `ReloadAmount` of 99 means to full.
 - `Custom_0` to `Custom_12` are per-item counters and parameters; only the item's own abilities and tooltips give them meaning.
-- `Flying`, `Tiny`, `Heated`, `Chilled` are 0/1 or count states that conditions test.
+- `Flying`, `Tiny`, `Heated`, `Chilled` are 0/1 or count states that conditions test. `Tiny` is set in the run, never by a card in a Fight (checked 2026-12-03).
 - `BuyPrice`, `SellPrice` matter in combat only where an ability scales with value.
 
 Player attributes include `Health`, `HealthMax`, `Shield`, `Burn`, `Poison`, `HealthRegen`, `Rage`, `RageMax`, `Enraged`, `EnragedDurationMax`, `Tempo`, `Gold`, `Level`, `Income` and `Experience`.

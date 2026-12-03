@@ -110,6 +110,9 @@ const READ_ATTRIBUTES = new Set([
   'Flying',
   // Ammo left: AmmoMax less what the Item has spent; only uses and Reload change it.
   'Ammo',
+  // 1 for an Item made Tiny in the run, which the Build sets; unset, it is 0 (the owner's ruling). Nothing in a Fight
+  // changes it.
+  'Tiny',
 ]);
 
 export function isReadAttribute(name: unknown): boolean {

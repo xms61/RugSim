@@ -144,6 +144,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A random Freeze or Slow can pick an Item immune to it: it lasts 0 and still sets off "when you Freeze" or "when you Slow"; only a random Destroy skips immune Items | [bazaardb](https://bazaardb.gg/docs/mechanics) (Slow), assumed (Freeze, Destroy) |
 | `PercentFreezeReduction` and `PercentSlowReduction` shorten a Freeze or Slow by that share, before Flying halves what is left; Radiant has 100 of each | data (Radiant), assumed (the order) |
 | `Heated` and `Chilled` are states with no effect of their own: auras and timed changes give them, and Items react to them through conditions | data |
+| `Tiny` is 1 for an Item made Tiny in the run, which the Build sets, and 0 when it doesn't; nothing in a Fight changes it. Items react to it through conditions (Mirror and Grabinator copy a Small Item when Tiny, a Medium one when not) | owner (2026-12-03), data |
 
 ## Rage, Enrage and Tempo
 | Rule | Source |
