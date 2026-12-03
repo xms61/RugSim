@@ -154,6 +154,7 @@ const CARD_CONDITIONS = new Set([
 const VALUES = new Set([
   'TFixedValue',
   'TReferenceValueCardAttribute',
+  'TReferenceValueCardAttributeUnscaled',
   'TReferenceValuePlayerAttribute',
   'TReferenceValueCardCount',
   'TReferenceValueUniqueCardCount',
@@ -255,7 +256,11 @@ export function valueProblem(value: unknown): string | null {
   if (type === 'TReferenceValueCardTagCount' && v.Distinct !== true) {
     return 'counting Types other than once each is not simulated yet';
   }
-  if (type === 'TReferenceValueCardAttribute' || type === 'TReferenceValueCardAttributeAggregate') {
+  if (
+    type === 'TReferenceValueCardAttribute' ||
+    type === 'TReferenceValueCardAttributeUnscaled' ||
+    type === 'TReferenceValueCardAttributeAggregate'
+  ) {
     if (!isReadAttribute(v.AttributeType)) return `attribute ${String(v.AttributeType)} is not simulated yet`;
   }
   if (type === 'TReferenceValuePlayerAttribute' && !(String(v.AttributeType) in PLAYER_ATTRIBUTES)) {
@@ -449,7 +454,10 @@ export function resolveValue(value: unknown, scope: Scope): number | null {
   switch (v.$type) {
     case 'TFixedValue':
       return Number(v.Value ?? 0);
-    case 'TReferenceValueCardAttribute': {
+    // "Unscaled" reads the attribute as it is now, what auras add included (owner ruling: Atlas Stone, "double this
+    // item's Damage").
+    case 'TReferenceValueCardAttribute':
+    case 'TReferenceValueCardAttributeUnscaled': {
       const [card] = pickCards(v.Target, scope, 1);
       amount = card ? attributeOf(card, String(v.AttributeType)) : Number(v.DefaultValue ?? 0);
       break;

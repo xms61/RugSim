@@ -127,7 +127,8 @@ Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, 
 | `TReferenceValueCardTagCount` | How many different tags (Types) the target cards have between them; every one in the data is `Distinct` |
 | `TReferenceValueCardAttributeAggregate` | The sum of an attribute over the target cards |
 | `TReferenceValueAttributeChange` | How much the attribute changed in the trigger that fired |
-| `TReferenceValue*Unscaled` | Unknown: probably the attribute before auras scale it |
+| `TReferenceValueCardAttributeUnscaled` | Read like `TReferenceValueCardAttribute`: the attribute as it is now, what auras add included (owner ruling; Atlas Stone, "Double this item's Damage") |
+| `TReferenceValuePlayerAttributeUnscaled` | Unknown: a player attribute, as in "double your Max Health" (Windmill, Shrinking Potion, Needler, Wild Bear). The ruling above was about card attributes, so the engine still reports it |
 | `TRangeValue` | A random value from `MinValue` to `MaxValue` |
 
 Reference values can carry a `DefaultValue` and a `Modifier` `{ModifyMode, Value, ShouldRound}`, where `ModifyMode` is `Multiply`, `Add`, `Subtract` or `Divide`, applied after reading the reference.
