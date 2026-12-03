@@ -263,6 +263,8 @@ const CARD_PERFORMED = new Set(
   ['Slow', 'Haste', 'Freeze', 'Charge', 'Reload'].map((k) => `TTriggerOnCardPerformed${k}`),
 );
 const RELOAD = 'TActionCardReload';
+/** "Use this item". */
+const FORCE_USE = 'TActionCardForceUse';
 /** "When an Item's attribute changes": its Flying, a Freeze, Slow or Haste landing, or an effect changing a value. */
 const CARD_CHANGED = 'TTriggerOnCardAttributeChanged';
 /** States the engine keeps as timers; only their landing (a Gain) is reported to triggers. */
@@ -529,7 +531,12 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   const action = (ability.Action ?? {}) as Json;
   const type = String(action.$type);
   const cardTargeted =
-    CARD_ACTIONS.has(type) || type === MODIFY || FLYING_ACTIONS.has(type) || type === DESTROY || type === RELOAD;
+    CARD_ACTIONS.has(type) ||
+    type === MODIFY ||
+    FLYING_ACTIONS.has(type) ||
+    type === DESTROY ||
+    type === RELOAD ||
+    type === FORCE_USE;
   if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR && type !== PLAYER_MODIFY) {
     return `action ${type} is not simulated yet`;
   }
@@ -1076,6 +1083,27 @@ export function simulateFight(input: FightInput): FightResult {
       }
       return;
     }
+    if (type === FORCE_USE) {
+      // A use as if its cooldown had finished, once per Multicast, which leaves its cooldown as it was; never of a
+      // Frozen Item (bazaardb), nor of one with no cooldown or out of Ammo, and a random pick is drawn only among the
+      // rest (assumed).
+      const usable = (v: CardView) => {
+        const target = stateOf.get(v) as CardState;
+        const ammo = (v.attributes.Ammo ?? 0) - target.ammoPending;
+        return (
+          cooldownOf(v.attributes) > 0 && target.freezeUntil <= t && ((v.attributes.AmmoMax ?? 0) <= 0 || ammo > 0)
+        );
+      };
+      for (const view of targetsOf(source, action, scope, usable)) {
+        const target = stateOf.get(view) as CardState;
+        // An earlier use in this same action may have Destroyed, Frozen or emptied it.
+        if (target.destroyed || !usable(target.view)) continue;
+        // Items that use each other would never stop, so each use counts towards the per-moment limit.
+        if (!countTrigger(target, t)) return;
+        fire(target, t, true);
+      }
+      return;
+    }
     if (CARD_ACTIONS.has(type)) {
       const kind: EventKind =
         type === 'TActionCardHaste'
@@ -1255,6 +1283,20 @@ export function simulateFight(input: FightInput): FightResult {
   }
   let triggersThisStep = 0;
   let loopReported = false;
+  /** Counts one triggered effect in this moment; false, reported once, when there have been too many. */
+  const countTrigger = (state: CardState, t: number): boolean => {
+    triggersThisStep += 1;
+    if (triggersThisStep <= TRIGGER_CAP_PER_STEP) return true;
+    if (!loopReported) {
+      loopReported = true;
+      unsupported.push({
+        cardKey: state.card.key,
+        ability: 'triggers',
+        reason: `more than ${TRIGGER_CAP_PER_STEP} triggered abilities went off at ${(t / 1000).toFixed(1)} s, so the engine stopped there`,
+      });
+    }
+    return false;
+  };
 
   const matchesTrigger = (
     trigger: Json,
@@ -1383,18 +1425,7 @@ export function simulateFight(input: FightInput): FightResult {
       const lane = listener.ability.action.$type === MODIFY && by ? by.card.key : '';
       const at = Math.max(t, lanes.get(lane) ?? 0);
       if (at > maxMs) continue;
-      triggersThisStep += 1;
-      if (triggersThisStep > TRIGGER_CAP_PER_STEP) {
-        if (!loopReported) {
-          loopReported = true;
-          unsupported.push({
-            cardKey: listener.state.card.key,
-            ability: 'triggers',
-            reason: `more than ${TRIGGER_CAP_PER_STEP} triggered abilities went off at ${(t / 1000).toFixed(1)} s, so the engine stopped there`,
-          });
-        }
-        return effects;
-      }
+      if (!countTrigger(listener.state, t)) return effects;
       lanes.set(lane, at + constants.effectDelayMs);
       readyAt.set(listener, lanes);
       effects.push({
@@ -1577,18 +1608,24 @@ export function simulateFight(input: FightInput): FightResult {
     for (const ability of state.fired) run({ at: t, source: state, ability, crit }, t);
   };
 
-  /** A full cooldown: the first hit now, each further Multicast hit `CombatSimEffectDelay` later. */
-  const fire = (state: CardState, t: number) => {
+  /**
+   * A full cooldown: the first hit now, each further Multicast hit `CombatSimEffectDelay` later. A forced use (`now`)
+   * runs its first hit in place, as part of what set it off; a finished cooldown waits its turn in Board order.
+   */
+  const fire = (state: CardState, t: number, now = false) => {
     const hits = Math.max(1, Math.floor(state.view.attributes.Multicast ?? 1));
-    for (let m = 0; m < hits; m++) {
-      pending.push({ at: t + m * constants.effectDelayMs, source: state });
-      // A use spends 1 Ammo whatever its Multicast (bazaardb), once its first hit has resolved, so what that hit
-      // reads is the Ammo it had (data: Tommoo Gun's "Damage equal to this item's ammo").
-      if (m === 0 && (state.view.attributes.AmmoMax ?? 0) > 0) {
-        state.ammoPending += 1;
-        pending.push({ at: t, source: state, spend: true });
-      }
+    // A use spends 1 Ammo whatever its Multicast (bazaardb), once its first hit has resolved, so what that hit
+    // reads is the Ammo it had (data: Tommoo Gun's "Damage equal to this item's ammo").
+    const spends = (state.view.attributes.AmmoMax ?? 0) > 0;
+    if (spends) state.ammoPending += 1;
+    for (let m = 1; m < hits; m++) pending.push({ at: t + m * constants.effectDelayMs, source: state });
+    if (now) {
+      run({ at: t, source: state }, t);
+      if (spends) run({ at: t, source: state, spend: true }, t);
+      return;
     }
+    pending.push({ at: t, source: state });
+    if (spends) pending.push({ at: t, source: state, spend: true });
   };
 
   const storm = constants.sandstorm;
