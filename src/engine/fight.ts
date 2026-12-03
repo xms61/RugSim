@@ -52,6 +52,11 @@ export interface Fighter {
   rageMax?: number;
   /** How long an Enrage lasts before auras change it, in ms: 5000 unless the data says otherwise (assumed). */
   enragedDurationMs?: number;
+  /**
+   * Time between Tempo gains, in ms: 1000 unless the data says otherwise. The 5 Monsters that set
+   * `TempoGainCooldownMax` use 1000, which fits bazaardb's 1.05 s (assumed for everyone else).
+   */
+  tempoGainCooldownMs?: number;
 }
 
 export interface FightConstants {
@@ -88,6 +93,7 @@ export interface SideState {
   regen: number;
   rage: number;
   enraged: boolean;
+  tempo: number;
 }
 
 /** Damage one side has dealt to the other so far, by source. The sandstorm counts for whoever it hits. */
@@ -148,7 +154,8 @@ export type EventKind =
   | 'destroy'
   | 'repair'
   | 'maxHealth'
-  | 'reload';
+  | 'reload'
+  | 'tempo';
 
 /**
  * One thing that happened. `by` is the side whose card caused it (the sandstorm for its ticks); `target` is the side
@@ -198,7 +205,10 @@ const CRITTABLE = new Set([
   'TActionPlayerHeal',
   'TActionPlayerRegenApply',
 ]);
-const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply']);
+const PLAYER_ACTIONS = new Set([...CRITTABLE, 'TActionPlayerRageApply', 'TActionPlayerTempoApply']);
+const TEMPO_GAIN_COOLDOWN_MS = 1000;
+/** Hidden tags that make an Item a Tempo card, which a player needs to gain Tempo over time. */
+const TEMPO_TAGS = ['Tempo', 'TempoReference'];
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const PLAYER_MODIFY = 'TActionPlayerModifyAttribute';
 /**
@@ -226,7 +236,7 @@ const FLIGHT_OR_DESTROYED = new Set([
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
-const TRACKED_PLAYER_CHANGES = new Set(['Health', 'HealthMax', 'Shield', 'Burn', 'Poison', 'Rage']);
+const TRACKED_PLAYER_CHANGES = new Set(['Health', 'HealthMax', 'Shield', 'Burn', 'Poison', 'Rage', 'Tempo']);
 const ENRAGED = 'TTriggerOnPlayerEnraged';
 const ENRAGE_ENDED = 'TTriggerOnPlayerEnrageEnded';
 /** Player attributes that auras set before the Fight starts. */
@@ -379,6 +389,10 @@ interface Player {
   enragedUntil: number;
   /** "You take no damage" and the like: percent of each hit stopped, until when. */
   reductions: { percent: number; until: number }[];
+  tempo: number;
+  /** Time towards the next Tempo gain, and how much is needed. */
+  tempoTimer: number;
+  tempoGainCooldownMax: number;
 }
 
 /** mulberry32: small, fast and seedable, so a Fight replays exactly. */
@@ -551,7 +565,14 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     if (!OPERATIONS.has(String(action.Operation)))
       return `change operation ${String(action.Operation)} is not simulated yet`;
   }
-  if (action.Cost != null) return 'action costs are not simulated yet';
+  const cost = action.Cost as Json | null | undefined;
+  if (cost != null) {
+    if (cost.$type !== 'TActionCostPlayerAttribute') return `cost ${String(cost.$type)} is not simulated yet`;
+    if (cost.PlayerAttributeType !== 'Tempo')
+      return `costs in ${String(cost.PlayerAttributeType)} are not simulated yet`;
+    const costIssue = valueProblem(cost.Value);
+    if (costIssue) return costIssue;
+  }
   const own = action.Value ?? action.ReferenceValue;
   const defaultAttribute = AMOUNT_BY_ACTION[type];
   return firstProblem(
@@ -946,6 +967,27 @@ export function simulateFight(input: FightInput): FightResult {
   ) => {
     const scope = scopeOf(source, change, false, about);
     if (!prerequisitesHold(prerequisites, scope)) return;
+    // "{TempoCost}: do this": the effect happens only if its player can pay, and paying is spending (assumed).
+    const cost = action.Cost as Json | null | undefined;
+    if (cost != null) {
+      const price = Math.max(0, resolveValue(cost.Value, scope) ?? 0);
+      const payer = players[source.side];
+      if (payer.tempo < price) return;
+      if (price > 0) {
+        payer.tempo -= price;
+        // Values that read Tempo follow it within the use (data: Ticket Terra, Guzheng).
+        applyAuras();
+        events.push({
+          t,
+          kind: 'tempo',
+          by: source.side,
+          cardKey: source.card.key,
+          target: source.side,
+          amount: -price,
+        });
+        playerChanged(source.side, 'Tempo', 'Loss', price, t, source);
+      }
+    }
     const type = String(action.$type);
     // An effect never goes below 0; an attribute change may (a negative cooldown reduction lengthens a cooldown).
     const raw = amountOf(source, action, scope);
@@ -1144,6 +1186,11 @@ export function simulateFight(input: FightInput): FightResult {
         }
       } else if (type === 'TActionPlayerRageApply') {
         gainRage(side, amount, t, source);
+      } else if (type === 'TActionPlayerTempoApply') {
+        target.tempo += amount;
+        applyAuras();
+        event('tempo', amount);
+        playerChanged(side, 'Tempo', 'Gain', amount, t, source);
       } else if (type === 'TActionPlayerRegenApply') {
         event('regen', amount);
         target.regen += amount;
@@ -1387,7 +1434,7 @@ export function simulateFight(input: FightInput): FightResult {
     emit(CARD_CHANGED, target, t, undefined, { attribute, kind, amount: Math.abs(delta), by });
   }
 
-  /** Tells triggers that a player's Health, Shield, Burn or Poison went up or down, and which Item did it, if any. */
+  /** Tells triggers that a player's attribute (Health, Shield, Burn, Rage, Tempo…) went up or down, and which Item did it, if any. */
   function playerChanged(
     side: Side,
     attribute: string,
@@ -1453,6 +1500,16 @@ export function simulateFight(input: FightInput): FightResult {
     emit('TTriggerOnCardStoppedFlying', target, t);
     cardChanged(target, 'Flying', -1, t);
   }
+
+  /** Whether a side has a Tempo card on its Board: a Tempo hidden tag, or a Tempo cost. */
+  const hasTempoCard = (side: Side): boolean =>
+    cards.some(
+      (state) =>
+        state.side === side &&
+        !state.destroyed &&
+        ((state.card.hiddenTags ?? []).some((tag) => TEMPO_TAGS.includes(tag)) ||
+          (state.view.attributes.TempoCost ?? 0) > 0),
+    );
 
   /** Rolls a crit for an Item's effect and counts it; only Items with a cooldown can crit (bazaardb). */
   const rollCrit = (state: CardState): boolean => {
@@ -1557,6 +1614,16 @@ export function simulateFight(input: FightInput): FightResult {
     for (const side of ['player', 'enemy'] as const) {
       const p = players[side];
       if (p.enraged && p.enragedUntil <= t) endEnrage(side, t);
+      // 1 Tempo each time the gain cooldown passes, arriving in the step after (every 1.05 s, as bazaardb saw), for
+      // a player with a Tempo card on the Board (data: "Base Tempo Gain Cooldown Effect").
+      if (!hasTempoCard(side)) continue;
+      p.tempoTimer += STEP_MS;
+      if (p.tempoTimer > p.tempoGainCooldownMax) {
+        p.tempoTimer = 0;
+        p.tempo += 1;
+        events.push({ t, kind: 'tempo', by: side, target: side, amount: 1 });
+        playerChanged(side, 'Tempo', 'Gain', 1, t);
+      }
     }
     const expiring: { state: CardState; attribute: string; was: number }[] = [];
     for (const state of cards) {
@@ -1692,6 +1759,9 @@ function newPlayer(fighter: Fighter): Player {
     enraged: false,
     enragedUntil: 0,
     reductions: [],
+    tempo: 0,
+    tempoTimer: 0,
+    tempoGainCooldownMax: fighter.tempoGainCooldownMs ?? TEMPO_GAIN_COOLDOWN_MS,
   };
 }
 
@@ -1709,6 +1779,7 @@ function view(p: Player): SideState {
     regen: p.regen,
     rage: p.rage,
     enraged: p.enraged,
+    tempo: p.tempo,
   };
 }
 
@@ -1724,5 +1795,6 @@ function playerView(p: Player): PlayerView {
     rageMax: p.rageMax,
     enraged: p.enraged ? 1 : 0,
     enragedDurationMax: p.enragedDurationMax,
+    tempo: p.tempo,
   };
 }

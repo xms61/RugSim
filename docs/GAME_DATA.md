@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-02
+last-verified: 2026-12-03
 ---
 
 # Game data
@@ -151,7 +151,7 @@ Durations: `TDeterminantDuration` `UntilEndOfCombat`, `UntilEndOfDay` or `UntilE
 A Fight only sees a Board, Skills and player attributes, but a run changes them in ways the Build has to capture. On 2026-12-02 `cards` also held (data; counts are all rows, of which `Always` spawn in runs):
 - **Events**: 561 `TCardEncounterEvent` (107 `Always`), each offering choices that are 647 `TCardEncounterStep` cards (104 `Always`). A step's abilities say what the choice does. By count: transform an Item (693 abilities), deal or spawn cards (249), gain Experience (53) or Gold (36), raise max Health (`TActionPlayerModifyAttribute` `HealthMax`, 14), permanently change an Item's attribute (`TActionCardModifyAttribute`: `CritChance` 14, `FlatCooldownReduction` 10, `ShieldApplyAmount` 9, `DamageAmount` 9, `HealAmount` 8, `PoisonApplyAmount` 7, `PercentCooldownReduction` 6, `BurnApplyAmount` 6, `RegenApplyAmount` 6), upgrade an Item (22), add tags (24), enchant an Item (17), raise `HealthRegen` (2), and set player counters (`Custom_0` to `Custom_13`) that later cards read. No event changes `RageMax`; Items and Skills do (Hydra Tree: 25 less; Blind Fury: more), as do auras on `EnragedDurationMax` (Shortened Rage, Extended Rage, Rage Extender).
 - **Socket effects**: `TCardSocketEffect` Stove and Cooler, Jules's fields. Each sits on a board socket and has an aura on `TTargetCardOccupying`, the Item in that socket: Stove adds `Heated`, Cooler adds `Chilled`. Seven `TCardMusicNoteSocketEffect` notes (A to G) work the same way: the matching Item in that socket (Weapon, Slow, Shield, Haste, Heal or Regen, Burn, Tempo) gets a percentage cooldown reduction, and gives Tempo when used if the player has the matching Skill tier.
-- **Player effects**: 14 `TCardPlayerEffect` (`GuidOnly`) that every player carries. Most count run events (fights won and lost, weapons bought). "Base Rage Effect" holds the Enrage rule: when you become Enraged, every Board Item's `Slow` and `Freeze` are multiplied by 0. "Base Tempo Gain Cooldown Effect" turns Tempo gain off for players without Tempo cards.
+- **Player effects**: 14 `TCardPlayerEffect` (`GuidOnly`) that every player carries. Most count run events (fights won and lost, weapons bought). "Base Rage Effect" holds the Enrage rule: when you become Enraged, every Board Item's `Slow` and `Freeze` are multiplied by 0. "Base Tempo Gain Cooldown Effect" turns Tempo gain off for players without Tempo cards: Board Items or Skills hidden-tagged `Tempo` or `TempoReference`, or with a `TempoCost` above 0. 5 of the 179 monsters set `TempoGainCooldownMax` in `Player.Attributes`, all to 1000; no other table defines it.
 - **Pedestals**: 41 `TCardEncounterPedestal` (enchant or upgrade an Item).
 
 For the simulator these become Build settings rather than simulated events: the player's level and max Health, Rage needed to Enrage, which socket holds which socket effect, permanent changes to Items' attributes, enchantments, and the counters cards read. The owner asked (2026-12-02) that each kind of run effect can be switched on or off for all of its kind at once.

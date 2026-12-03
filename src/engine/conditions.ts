@@ -33,6 +33,7 @@ export interface PlayerView {
   /** 1 while Enraged, else 0. */
   enraged: number;
   enragedDurationMax: number;
+  tempo: number;
 }
 
 export interface Scope {
@@ -59,6 +60,7 @@ const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
   RageMax: 'rageMax',
   Enraged: 'enraged',
   EnragedDurationMax: 'enragedDurationMax',
+  Tempo: 'tempo',
 };
 
 /** What an attribute is when a card doesn't list it: one use, no multicast. */
@@ -100,6 +102,8 @@ const READ_ATTRIBUTES = new Set([
   'PercentFreezeReduction',
   'DestroyImmunity',
   'AmmoMax',
+  'TempoCost',
+  'TempoApplyAmount',
   'ReloadAmount',
   'ReloadTargets',
   // 1 while the Item is Flying; the engine sets it from the flight state.

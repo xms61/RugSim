@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-02
+last-verified: 2026-12-03
 ---
 
 # Combat rules
@@ -102,7 +102,7 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | A named Item that has since been Destroyed can't be targeted, except by Repair, and a value read from it gives its `DefaultValue` | assumed |
 | A trigger's own `Subject` can name the Item that set it off, with conditions on it ("when any non-Weapon Item is used") | data (Assault Focus) |
 | Targets in the stash count only the Board in a Fight, since the stash doesn't fight: `SelfHandAndStash` is the Board and `SelfStash` holds no cards | data (sections), assumed |
-| "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, Rage spent on Enraging, and max Health gained or lost (with the Health that comes or goes with it). Tempo, Gold and Level changes are reported, not simulated | assumed |
+| "When a player's attribute changes" triggers fire for Health, Shield, Burn, Poison and Rage, on each change of more than 0: Health lost to Damage, Burn, Poison or the sandstorm, Shield used up absorbing them, Shield, Burn and Poison applied, Health healed by Heal or Regen, Burn decaying, Burn and Poison removed by a Heal, Rage gained, Rage spent on Enraging, max Health gained or lost (with the Health that comes or goes with it), and Tempo gained or spent. Gold and Level changes are reported, not simulated | assumed |
 
 ## Flying
 | Rule | Source |
@@ -139,7 +139,12 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | Rage gained while Enraged is lost, and so is Rage beyond what was needed; Enraging counts as losing the Rage it spent, for "when you lose Rage" triggers | assumed |
 | Auras on `RageMax` and `EnragedDurationMax` apply once, before the Fight starts, like those on max Health: adds first, then multiplies | assumed |
 | An Enrage ends at the start of the step it is due, before that step's cooldowns | assumed |
-| A player gains 1 Tempo about every 1.05 s *(engine: not yet)* | [bazaardb](https://bazaardb.gg/docs/mechanics) |
+| A player gains 1 Tempo each time its `TempoGainCooldownMax` has passed, arriving in the step after: every 1.05 s. The 5 Monsters that set it use 1000 ms, and the engine uses 1000 ms for everyone else. Tempo has no cap | [bazaardb](https://bazaardb.gg/docs/mechanics) (1.05 s), data (5 Monsters' `TempoGainCooldownMax`, no `TempoMax`), assumed (1000 ms for everyone else) |
+| Values that read Tempo follow it within a use: a gain or a spend changes what the next effect reads | data (Ticket Terra: "Gain 2 Tempo. Heal 3 for each Tempo you have") |
+| Only a player with a Tempo card gains Tempo over time: a Board Item (or Skill) hidden-tagged `Tempo` or `TempoReference`, or with a `TempoCost` above 0, that isn't Destroyed. The gain comes at the start of a step, before that step's cooldowns | data ("Base Tempo Gain Cooldown Effect"), assumed (when in the step, Destroyed Items) |
+| "{TempoCost}: do this" is an ability with a `Cost` in Tempo: it goes off only if its player has that much Tempo when it applies, and then spends it. Costs in anything but Tempo are reported | data (Cymbal, Trumpet: bazaardb shows their costs as 1 and 2), assumed (when it is paid) |
+| Tempo gained (over time or from `TActionPlayerTempoApply`) and spent tell "when you gain Tempo" and "when you spend Tempo" | data (Puffer Jacket, Straight Edge) |
+| An aura whose value reads the attribute it changes on its own Item, nearly always aura 9, is a tooltip helper that no tier lists as active, so it never applies | data (Cymbal's "{aura.9.mod}" is its second cost, 2, while its `TempoCost` stays 1) |
 
 ## Sandstorm and the end of a Fight
 | Rule | Source |
