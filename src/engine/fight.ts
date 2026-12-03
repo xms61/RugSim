@@ -328,6 +328,7 @@ const DURATIONS = new Set(['TDeterminantDuration', 'TCombatDuration']);
 /** Durations that outlast a Fight, so a change with one lasts the rest of it. */
 const LASTING_DURATIONS = new Set(['UntilEndOfCombat', 'UntilEndOfDay', 'UntilEndOfHour']);
 /** The order abilities triggered by the same moment resolve in (docs/GAME_DATA.md, Priority). */
+const IMMEDIATE = 0;
 const PRIORITY_RANK: Readonly<Record<string, number>> = {
   Immediate: 0,
   Highest: 1,
@@ -363,6 +364,8 @@ interface Listener {
   trigger: Json;
   /** The ability's place on its card, for resolving in Board order. */
   index: number;
+  /** The form of its Item it belongs to: once the Item has transformed, it no longer listens. */
+  form: number;
 }
 
 interface CardState {
@@ -873,7 +876,7 @@ export function simulateFight(input: FightInput): FightResult {
       const entry = { id, action, prerequisites: ability.Prerequisites, rank };
       const trigger = ability.Trigger as Json;
       if (trigger.$type === 'TTriggerOnCardFired') fired.push(entry);
-      else listeners.push({ state, ability: entry, trigger, index });
+      else listeners.push({ state, ability: entry, trigger, index, form: state.form });
     });
     state.fired = fired.sort((a, b) => a.rank - b.rank);
     for (const id of card.auraIds ?? []) {
@@ -921,10 +924,10 @@ export function simulateFight(input: FightInput): FightResult {
       byCard[card.key] = { side, uses: 0, crits: 0, damage: 0, burn: 0, poison: 0, shield: 0, heal: 0, regen: 0 };
     }
   }
-  // Listeners for the same moment resolve by Priority, then in Board order: the player's Items before the enemy's.
+  // Listeners are checked in Board order, the player's Items before the enemy's, each Item's abilities in the order
+  // the card lists them; what they set off then runs by Priority (`triggered`).
   const SIDE_ORDER: Record<Side, number> = { player: 0, enemy: 1 };
   const inOrder = (a: Listener, b: Listener) =>
-    a.ability.rank - b.ability.rank ||
     SIDE_ORDER[a.state.side] - SIDE_ORDER[b.state.side] ||
     a.state.view.socket - b.state.view.socket ||
     a.index - b.index;
@@ -1652,7 +1655,10 @@ export function simulateFight(input: FightInput): FightResult {
     else pending.push({ at: t, batch: [happening] });
   }
 
-  /** Raises what `body` reports as one batch, so its triggers are all checked before any of them runs. */
+  /**
+   * Raises what `body` reports as one batch, so its triggers are all checked, happening by happening in the order
+   * raised, before any but the Immediate ones runs.
+   */
   function together(t: number, body: () => void): void {
     const batch: Batch = [];
     gathering = batch;
@@ -1664,13 +1670,15 @@ export function simulateFight(input: FightInput): FightResult {
   }
 
   /**
-   * Resolves a happening depth-first: every triggered ability listening for it is checked first, then each runs, with
-   * everything it sets off, before the next happening is checked. So "the first time" counts once even when several
-   * things happen in the same moment (data: Wolf Mask, Frozen Flame).
+   * Resolves a happening depth-first: every triggered ability listening for it is checked, an Immediate one running as
+   * soon as it is checked, then the rest run, each with everything it sets off, before the next happening is checked.
+   * So "the first time" counts once even when several things happen in the same moment (data: Wolf Mask, Frozen
+   * Flame).
    */
   function resolve(batch: Batch, t: number): void {
-    // Every ability is checked first, then all run by Priority (data: Beast Call's flag, which "you Hasted a Friend"
-    // clears at Immediate priority before "a Friend was Hasted" Hastes its neighbours).
+    // A batch's abilities are all checked first, then the rest run by Priority (data: Beast Call's flag, which "you
+    // Hasted a Friend" clears at Immediate priority once "a Friend was Hasted", raised first, has been checked, and
+    // before it Hastes its neighbours).
     const effects = batch.flatMap((happening) => triggered(happening, t));
     if (batch.length > 1) effects.sort((a, b) => (a.ability?.rank ?? 0) - (b.ability?.rank ?? 0));
     for (const effect of effects) {
@@ -1686,13 +1694,16 @@ export function simulateFight(input: FightInput): FightResult {
     // became one), and its new form's abilities don't answer what its old form did (assumed).
     const gone = then.filter((s) => s.state.form !== s.form);
     const was: Was = gone.length === 0 ? asIs : (view) => gone.find((s) => s.state.view === view)?.view ?? view;
-    for (const listener of listeners) {
+    // An Immediate ability that transforms its Item rewires `listeners` mid-check, so the check runs over the list as
+    // it was, skipping the old form's abilities from then on; the new form's don't answer this happening.
+    for (const listener of [...listeners]) {
+      if (listener.form !== listener.state.form) continue;
       if (gone.some((s) => s.state === listener.state)) continue;
       // "When this is destroyed" still goes off for the Item just Destroyed.
       if (listener.state.destroyed && !(type === BEFORE_DESTROYED && listener.state === actor)) continue;
       if (!matchesTrigger(listener.trigger, type, actor, target, listener.state, change, present, was)) continue;
-      // A triggered ability's prerequisites are checked when its trigger goes off (data: Repair Mechanic's and
-      // Buster's counters only add up that way).
+      // A triggered ability's prerequisites are checked when its trigger goes off, after the Immediate abilities
+      // checked before it have run (data: Repair Mechanic's and Buster's counters only add up that way).
       const about = aboutOf(type, actor, target?.card);
       const scope = asThen(scopeOf(listener.state, change?.amount, false, about, present), was);
       if (!prerequisitesHold(listener.ability.prerequisites, scope)) continue;
@@ -1703,10 +1714,10 @@ export function simulateFight(input: FightInput): FightResult {
       const lane = listener.ability.action.$type === MODIFY && by ? by.card.key : '';
       const at = Math.max(t, lanes.get(lane) ?? 0);
       if (at > maxMs) continue;
-      if (!countTrigger(listener.state, t)) return effects;
+      if (!countTrigger(listener.state, t)) break;
       lanes.set(lane, at + constants.effectDelayMs);
       readyAt.set(listener, lanes);
-      effects.push({
+      const effect: Effect = {
         at,
         source: listener.state,
         ability: listener.ability,
@@ -1715,9 +1726,15 @@ export function simulateFight(input: FightInput): FightResult {
         about,
         checked: true,
         form: listener.state.form,
-      });
+      };
+      // An Immediate ability runs as soon as it is checked, so the abilities checked after it see what it did, and
+      // those checked before it don't (data: Grabinator's counters, listed before its transform, which needs them;
+      // every "the first time" Item lists its check before its Immediate count).
+      if (listener.ability.rank === IMMEDIATE && at <= t) run(effect, t);
+      else effects.push(effect);
     }
-    return effects;
+    // The rest run by Priority, then in the order they were checked (a stable sort).
+    return effects.sort((a, b) => (a.ability?.rank ?? 0) - (b.ability?.rank ?? 0));
   }
 
   /**

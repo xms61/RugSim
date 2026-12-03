@@ -379,19 +379,8 @@ describe('more of the trigger\u2019s Items', () => {
 });
 
 describe('"the first time" when several things happen in one moment', () => {
-  // Shaped like Wolf Mask and Frozen Flame: an Immediate ability counts, and a Low one checks the count was under 1.
+  // Shaped like Wolf Mask and Frozen Flame: a Low ability checks the count was under 1, and an Immediate one, listed after it as in the data, counts.
   const firstTime = (trigger: Record<string, unknown>) => [
-    {
-      Trigger: trigger,
-      Priority: 'Immediate',
-      Action: {
-        $type: 'TActionCardModifyAttribute',
-        AttributeType: 'Custom_0',
-        Operation: 'Add',
-        Value: fixed(1),
-        Target: { $type: 'TTargetCardSelf' },
-      },
-    },
     {
       Trigger: trigger,
       Priority: 'Low',
@@ -412,6 +401,17 @@ describe('"the first time" when several things happen in one moment', () => {
           Amount: 1,
         },
       ],
+    },
+    {
+      Trigger: trigger,
+      Priority: 'Immediate',
+      Action: {
+        $type: 'TActionCardModifyAttribute',
+        AttributeType: 'Custom_0',
+        Operation: 'Add',
+        Value: fixed(1),
+        Target: { $type: 'TTargetCardSelf' },
+      },
     },
   ];
 

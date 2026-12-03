@@ -391,6 +391,108 @@ describe('the Item an Item Destroys (Grabinator)', () => {
   });
 });
 
+describe('Grabinator as the data has it', () => {
+  const beforeDestroyed = {
+    $type: 'TTriggerOnBeforeCardDestroyed',
+    Subject: { $type: 'TTargetCardSection', TargetSection: 'OpponentHand' },
+    Source: self,
+  };
+  const count = (priority: string) => ({
+    Trigger: beforeDestroyed,
+    Priority: priority,
+    Action: {
+      $type: 'TActionCardModifyAttribute',
+      AttributeType: 'Custom_0',
+      Operation: 'Add',
+      Value: fixed(1),
+      Target: self,
+    },
+  });
+  // Its counters come first, at Immediate Priority, then its transform, also Immediate, which needs the count above 0.
+  const grabinator = card('grabber', 0, { CooldownMax: 1000, Custom_0: 0 }, [
+    count('Immediate'),
+    {
+      Trigger: beforeDestroyed,
+      Priority: 'Immediate',
+      Action: {
+        $type: 'TActionCardTransform',
+        Target: self,
+        SpawnContext: copyOf({ $type: 'TTargetCardTriggerTarget' }),
+        Duration: forFight,
+      },
+      Prerequisites: [
+        {
+          $type: 'TPrerequisiteCardCount',
+          Subject: {
+            $type: 'TTargetCardSelf',
+            Conditions: {
+              $type: 'TCardConditionalAttribute',
+              Attribute: 'Custom_0',
+              ComparisonOperator: 'GreaterThan',
+              ComparisonValue: fixed(0),
+            },
+          },
+          Comparison: 'Equal',
+          Amount: 1,
+        },
+      ],
+    },
+    count('Highest'),
+    { Trigger: fired, Priority: 'Highest', Action: { $type: 'TActionCardDisable', Target: enemySmall } },
+  ]);
+
+  it('Destroys an Item and becomes it the first time', () => {
+    const result = run([grabinator], [gun(0)], 1000);
+    expect(result.unsupported).toEqual([]);
+    expect(result.events.filter((e) => e.kind === 'destroy').map((e) => [e.t, e.target])).toEqual([[1000, 'gun']]);
+    expect(transforms(result)).toEqual([[1000, 'grabber', 'gun']]);
+  });
+
+  it("still sets off the other Items' abilities on that Destroy, after its own", () => {
+    const anyDestroyed = {
+      $type: 'TTriggerOnBeforeCardDestroyed',
+      Subject: { $type: 'TTargetCardSection', TargetSection: 'AllHands' },
+    };
+    const hurt = (value: number) => ({ $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(value) });
+    // A player Item after Grabinator that answers any Destroy, and an enemy Item with a last wish.
+    const cannon = card('cannon', 1, {}, [{ Trigger: anyDestroyed, Priority: 'Immediate', Action: hurt(7) }]);
+    const bomb = card('bomb', 0, { CooldownMax: 60000 }, [
+      { Trigger: { $type: 'TTriggerOnBeforeCardDestroyed', Subject: self }, Priority: 'Immediate', Action: hurt(500) },
+    ]);
+    const result = run([grabinator, cannon], [bomb], 1000);
+    expect(transforms(result)).toEqual([[1000, 'grabber', 'bomb']]);
+    expect(result.byCard.cannon?.damage).toBe(7);
+    expect(result.byCard.bomb?.damage).toBe(500);
+  });
+
+  it('drops the old form’s later abilities on a happening that transforms it, though it isn’t named in it', () => {
+    const anyDestroyed = {
+      $type: 'TTriggerOnBeforeCardDestroyed',
+      Subject: { $type: 'TTargetCardSection', TargetSection: 'AllHands' },
+    };
+    const shifter = card('shifter', 1, {}, [
+      { Trigger: anyDestroyed, Priority: 'Immediate', Action: transform(self, copyOf(left)).Action },
+      {
+        Trigger: anyDestroyed,
+        Priority: 'Highest',
+        Action: { $type: 'TActionPlayerDamage', Target: opponent, Value: fixed(50) },
+      },
+    ]);
+    const bomb = card('bomb', 0, { CooldownMax: 1000 }, [
+      { Trigger: fired, Action: { $type: 'TActionCardDisable', Target: self } },
+    ]);
+    const result = run([gun(0), shifter], [bomb], 1000);
+    expect(transforms(result)).toEqual([[1000, 'shifter', 'gun']]);
+    expect(result.byCard.shifter?.damage).toBe(0);
+  });
+
+  it('does nothing when there is no Item to Destroy', () => {
+    const result = run([grabinator], [], 3000);
+    expect(result.events.filter((e) => e.kind === 'destroy' || e.kind === 'transform')).toEqual([]);
+    expect(result.byCard.grabber?.uses).toBe(3);
+  });
+});
+
 describe('transforms not simulated yet', () => {
   const virus = { $type: 'TSpawnFilterIdList', Ids: [VIRUS_ID] };
   const keepTier = { $type: 'TSpawnBehaviorInheritTier', Inherits: true };
