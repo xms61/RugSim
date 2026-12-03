@@ -568,7 +568,7 @@ describe('transforms not simulated yet', () => {
     });
     const result = run([giver, mirror(1)], [], 3000);
     expect(result.unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
-      ['mirror', 'a player aura from an Item that transformed in the Fight is not simulated yet'],
+      ['mirror', 'a player aura from an Item that transformed or was Enchanted in the Fight is not simulated yet'],
     ]);
   });
 

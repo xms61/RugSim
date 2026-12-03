@@ -17,6 +17,8 @@ export interface CardView {
   hiddenTags: readonly string[];
   templateId: string;
   enchantment: string | null;
+  /** The Enchantments the card can take; null when the Fight wasn't given them. */
+  enchantable?: readonly string[] | null;
   canCrit: boolean;
   attributes: Record<string, number>;
 }
@@ -104,6 +106,7 @@ const READ_ATTRIBUTES = new Set([
   'PercentSlowReduction',
   'PercentFreezeReduction',
   'DestroyImmunity',
+  'EnchantTargets',
   'AmmoMax',
   'TempoCost',
   'TempoApplyAmount',
@@ -152,6 +155,7 @@ const CARD_CONDITIONS = new Set([
   'TCardConditionalTier',
   'TCardConditionalId',
   'TCardConditionalHasEnchantment',
+  'TCardConditionalEnchantmentEligible',
   'TCardConditionalCanCrit',
   'TCardConditionalTriggerSource',
   'TCardConditionalAnd',
@@ -250,6 +254,9 @@ export function conditionProblem(condition: unknown, place: 'top' | 'and' | 'dee
   if (type === 'TCardConditionalAttribute') {
     if (!isReadAttribute(c.Attribute)) return `attribute ${String(c.Attribute)} is not simulated yet`;
     return valueProblem(c.ComparisonValue);
+  }
+  if (type === 'TCardConditionalEnchantmentEligible' && typeof c.Enchantment !== 'string') {
+    return 'whether an Item can take any Enchantment is not simulated yet';
   }
   return null;
 }
@@ -361,6 +368,9 @@ function test(c: Json, card: CardView, scope: Scope): boolean {
       // No Enchantment named means none: "a non-Enchanted item" (Bedazzler), and turned around "an Enchanted item"
       // (Covetous Raven).
       return card.enchantment === (c.Enchantment ?? null);
+    case 'TCardConditionalEnchantmentEligible':
+      // An Item whose Enchantments the Fight wasn't given counts as able; Enchanting it is then reported.
+      return card.enchantable == null || card.enchantable.includes(String(c.Enchantment));
     case 'TCardConditionalCanCrit':
       return card.canCrit;
     case 'TCardConditionalTriggerSource':

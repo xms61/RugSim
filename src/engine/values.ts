@@ -59,6 +59,7 @@ export const TARGETS_BY_ACTION: Readonly<Record<string, string>> = {
   TActionCardDestroy: 'DestroyTargets',
   TActionCardForceUse: 'ForceUseTargets',
   TActionCardEnchant: 'EnchantTargets',
+  TActionCardEnchantRandom: 'EnchantTargets',
   TActionCardUpgrade: 'UpgradeTargets',
   TActionCardTransform: 'TransformTargets',
 };

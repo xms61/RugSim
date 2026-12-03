@@ -217,6 +217,7 @@ export type EventKind =
   | 'lifesteal'
   | 'regen'
   | 'burnRemove'
+  | 'enchant'
   | 'poisonRemove'
   | 'haste'
   | 'slow'
@@ -251,6 +252,8 @@ export interface FightEvent {
   target: string;
   amount: number;
   crit?: boolean;
+  /** For an Enchant: the Enchantment the Item got. */
+  enchantment?: string;
   /** For a transform: what the Item became. */
   into?: { templateId: string; name: string; tier: string; enchantment: string | null };
 }
@@ -323,6 +326,10 @@ const MODIFY = 'TActionCardModifyAttribute';
 /** "Destroy" in the game's text. */
 const DESTROY = 'TActionCardDisable';
 const REPAIR = 'TActionCardRepair';
+/** "Enchant an Item": with the Enchantment it names, or one picked by weight from a list. */
+const ENCHANT = 'TActionCardEnchant';
+const ENCHANT_RANDOM = 'TActionCardEnchantRandom';
+const NO_ENCHANTMENTS = 'Enchanting an Item in the Fight needs the card’s Enchantments (FightCard.enchantments)';
 const BEFORE_DESTROYED = 'TTriggerOnBeforeCardDestroyed';
 const CARD_DISABLED = 'TTriggerOnCardDisabled';
 const PERFORMED_DESTRUCTION = 'TTriggerOnCardPerformedDestruction';
@@ -482,6 +489,8 @@ interface CardState {
   ammoPending: number;
   /** How many times it has transformed: what an earlier form queued is dropped. */
   form: number;
+  /** The actions of the abilities it has now: what an ability it lost (with an Enchantment) queued is dropped. */
+  wired: Set<unknown>;
 }
 
 /** The Item that set a trigger off, and the Item it was about. */
@@ -721,7 +730,9 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
     type === DESTROY ||
     type === RELOAD ||
     type === FORCE_USE ||
-    type === TRANSFORM;
+    type === TRANSFORM ||
+    type === ENCHANT ||
+    type === ENCHANT_RANDOM;
   if (!PLAYER_ACTIONS.has(type) && !cardTargeted && type !== REPAIR && type !== PLAYER_MODIFY) {
     return `action ${type} is not simulated yet`;
   }
@@ -760,6 +771,16 @@ function abilityProblem(ability: Json, attributes: Readonly<Record<string, numbe
   if (type === TRANSFORM) {
     const issue = transformProblem(action);
     if (issue) return issue;
+  }
+  if (type === ENCHANT || type === ENCHANT_RANDOM) {
+    const duration = action.Duration as Json | null | undefined;
+    if (duration && !(duration.$type === 'TDeterminantDuration' && duration.DurationType === 'UntilEndOfCombat')) {
+      return `duration ${String(duration.DurationType ?? duration.$type)} is not simulated yet`;
+    }
+    const named = type === ENCHANT ? [action.Enchantment] : listOf(action.Enchantments).map((e) => e.Enchantment);
+    if (named.length === 0 || named.some((name) => typeof name !== 'string')) {
+      return 'an Enchant that names no Enchantment is not simulated yet';
+    }
   }
   const costIssue = costProblem(action.Cost);
   if (costIssue) return costIssue;
@@ -958,6 +979,7 @@ export function simulateFight(input: FightInput): FightResult {
     hiddenTags: card.hiddenTags ?? [],
     templateId: card.templateId ?? card.key,
     enchantment: card.enchantment ?? null,
+    enchantable: card.enchantments ? Object.keys(card.enchantments) : null,
     canCrit:
       canCritNow(card.attributes) &&
       card.abilityIds.some((id) => crittable((card.abilities[id] as Json | undefined)?.Action)),
@@ -998,13 +1020,19 @@ export function simulateFight(input: FightInput): FightResult {
       else listeners.push({ state, ability: entry, trigger, index, form: state.form });
     });
     state.fired = fired.sort((a, b) => a.rank - b.rank);
+    state.wired = new Set([
+      ...fired.map((a) => a.action),
+      ...listeners.filter((l) => l.state === state).map((l) => l.ability.action),
+    ]);
     for (const id of card.auraIds ?? []) {
       const aura = card.auras?.[id] as Json | undefined;
       if (!aura) continue;
       const player = String((aura.Action as Json | undefined)?.$type) === 'TAuraActionPlayerModifyAttribute';
       const reason =
         auraProblem(aura) ??
-        (player && midFight ? 'a player aura from an Item that transformed in the Fight is not simulated yet' : null);
+        (player && midFight
+          ? 'a player aura from an Item that transformed or was Enchanted in the Fight is not simulated yet'
+          : null);
       if (reason) {
         report({ cardKey: card.key, ability: `aura ${id}`, reason });
         continue;
@@ -1040,6 +1068,7 @@ export function simulateFight(input: FightInput): FightResult {
         ammoSpent: 0,
         ammoPending: 0,
         form: 0,
+        wired: new Set(),
       };
       wire(state, false);
       cards.push(state);
@@ -1471,6 +1500,40 @@ export function simulateFight(input: FightInput): FightResult {
       }
       return;
     }
+    if (type === ENCHANT || type === ENCHANT_RANDOM) {
+      const choices =
+        type === ENCHANT
+          ? [{ name: String(action.Enchantment), weight: 1 }]
+          : listOf(action.Enchantments)
+              .map((e) => ({ name: String(e.Enchantment), weight: Number(e.Weight ?? 0) }))
+              .filter((choice) => choice.weight > 0);
+      // Only an Item that can take one of them, and one not Enchanted already where the action says so.
+      const open = (v: CardView) =>
+        (v.enchantable == null || choices.some((choice) => v.enchantable?.includes(choice.name))) &&
+        !(action.PreventOverride === true && v.enchantment !== null);
+      for (const view of targetsOf(source, action, scope, open)) {
+        const target = stateOf.get(view) as CardState;
+        if (target.destroyed) continue;
+        if (view.enchantable == null) {
+          if (!unsupported.some((u) => u.cardKey === view.key && u.reason === NO_ENCHANTMENTS)) {
+            unsupported.push({ cardKey: view.key, ability: 'enchantment', reason: NO_ENCHANTMENTS });
+          }
+          continue;
+        }
+        const fits = choices.filter((choice) => view.enchantable?.includes(choice.name));
+        let roll = rng() * fits.reduce((sum, choice) => sum + choice.weight, 0);
+        let picked = fits[fits.length - 1];
+        for (const choice of fits) {
+          if (roll < choice.weight) {
+            picked = choice;
+            break;
+          }
+          roll -= choice.weight;
+        }
+        if (picked) enchantItem(target, picked.name, source, t);
+      }
+      return;
+    }
     if (type === TRANSFORM) {
       const { spawn, group, filter } = spawnOf(action);
       if (!prerequisitesHold(group.Prerequisites, scope)) return;
@@ -1726,7 +1789,11 @@ export function simulateFight(input: FightInput): FightResult {
   /** The batch `together` is gathering, if any. */
   let gathering: Batch | null = null;
   /** When each triggered ability may go off again, per lane: one lane, or one per Item for attribute changes. */
-  const readyAt = new Map<Listener, Map<string, number>>();
+  /**
+   * When each triggered ability can go off again, by Item and action: an Item Enchanted in the Fight keeps them; one
+   * that transforms starts afresh.
+   */
+  const readyAt = new Map<CardState, Map<unknown, Map<string, number>>>();
 
   interface Change {
     attribute: string;
@@ -1892,14 +1959,16 @@ export function simulateFight(input: FightInput): FightResult {
       if (!prerequisitesHold(listener.ability.prerequisites, scope)) continue;
       // Every effect has a 0.25 s internal cooldown: set off again sooner, it queues. An attribute change set off by
       // different Items is exempt, so each Item gets its own lane (bazaardb).
-      const lanes = readyAt.get(listener) ?? new Map<string, number>();
+      const byAction = readyAt.get(listener.state) ?? new Map<unknown, Map<string, number>>();
+      readyAt.set(listener.state, byAction);
+      const lanes = byAction.get(listener.ability.action) ?? new Map<string, number>();
       const by = actor ?? change?.by;
       const lane = listener.ability.action.$type === MODIFY && by ? by.card.key : '';
       const at = Math.max(t, lanes.get(lane) ?? 0);
       if (at > maxMs) continue;
       if (!countTrigger(listener.state, t)) break;
       lanes.set(lane, at + constants.effectDelayMs);
-      readyAt.set(listener, lanes);
+      byAction.set(listener.ability.action, lanes);
       const effect: Effect = {
         at,
         source: listener.state,
@@ -1920,6 +1989,52 @@ export function simulateFight(input: FightInput): FightResult {
     return effects.sort((a, b) => (a.ability?.rank ?? 0) - (b.ability?.rank ?? 0));
   }
 
+  /** Takes an Item's abilities and auras out of the Fight, before it is wired as a new form or with a new Enchantment. */
+  function unwire(target: CardState): void {
+    for (const list of [listeners, cardAuras, playerAuras] as { state?: CardState; source?: CardState }[][]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const entry = list[i] as { state?: CardState; source?: CardState };
+        if (entry.state === target || entry.source === target) list.splice(i, 1);
+      }
+    }
+  }
+
+  /**
+   * Enchants an Item in the Fight, replacing any Enchantment it had. It stays the same Item: its cooldown, Ammo, timed
+   * states and Fight changes carry on, and the Enchantment's abilities, auras, attributes and tags join it (owner).
+   */
+  function enchantItem(target: CardState, name: string, by: CardState, t: number): void {
+    const plain: FightCard = { ...(plainOf.get(target.card) ?? target.card), enchantment: name };
+    const { card: into, problem } = enchanted(plain, true);
+    plainOf.set(into, plain);
+    if (problem && !unsupported.some((u) => u.cardKey === into.key && u.reason === problem)) {
+      unsupported.push({ cardKey: into.key, ability: 'enchantment', reason: problem });
+    }
+    target.card = into;
+    target.base = { ...into.attributes };
+    unwire(target);
+    const fresh = viewOf(into, target.side);
+    Object.assign(target.view, {
+      tags: fresh.tags,
+      hiddenTags: fresh.hiddenTags,
+      enchantment: fresh.enchantment,
+      enchantable: fresh.enchantable,
+      canCrit: fresh.canCrit,
+    });
+    wire(target, true);
+    listeners.sort(inOrder);
+    applyAuras();
+    events.push({
+      t,
+      kind: 'enchant',
+      by: by.side,
+      cardKey: by.card.key,
+      target: into.key,
+      amount: 1,
+      enchantment: name,
+    });
+  }
+
   /**
    * Turns an Item into another for the rest of the Fight (bazaardb). It keeps its place on the Board, its size and the
    * timed states on it (Haste, Slow, Freeze, Flying; assumed); everything else is the new card's: its abilities and
@@ -1937,17 +2052,13 @@ export function simulateFight(input: FightInput): FightResult {
     const byKey = by.card.key;
     target.card = into;
     target.form += 1;
+    readyAt.delete(target);
     target.base = { ...into.attributes };
     target.modifiers = [];
     target.charge = 0;
     target.ammoSpent = 0;
     target.ammoPending = 0;
-    for (const list of [listeners, cardAuras, playerAuras] as { state?: CardState; source?: CardState }[][]) {
-      for (let i = list.length - 1; i >= 0; i--) {
-        const entry = list[i] as { state?: CardState; source?: CardState };
-        if (entry.state === target || entry.source === target) list.splice(i, 1);
-      }
-    }
+    unwire(target);
     const fresh = viewOf(into, target.side);
     Object.assign(target.view, { ...fresh, size: target.view.size });
     wire(target, true);
@@ -2091,6 +2202,8 @@ export function simulateFight(input: FightInput): FightResult {
     if (effect.source.destroyed && !effect.lastWish && !effect.spend) return;
     // What an Item's earlier form queued (a Multicast hit, a triggered effect, a spend) is gone with it (assumed).
     if (effect.form !== undefined && effect.form !== effect.source.form) return;
+    // So is what an ability the Item has lost queued: an Enchantment's, once another replaced it (assumed).
+    if (effect.ability && !effect.source.wired.has(effect.ability.action)) return;
     const outer = raised;
     const mine: Batch[] = [];
     raised = mine;
@@ -2156,7 +2269,13 @@ export function simulateFight(input: FightInput): FightResult {
     event.crit = crit;
     if (crit) emit('TTriggerOnCardCritted', state, t);
     const about = { source: state };
-    for (const ability of state.fired) run({ at: t, source: state, ability, crit, form, about }, t);
+    // An Item Enchanted during its own use keeps on with the abilities it still has; a new Enchantment's act from its
+    // next use (assumed).
+    const fired = state.fired;
+    for (const ability of fired) {
+      if (state.fired !== fired && !state.fired.some((now) => now.action === ability.action)) continue;
+      run({ at: t, source: state, ability, crit, form, about }, t);
+    }
   };
 
   /**
