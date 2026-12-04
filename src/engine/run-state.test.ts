@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { type FightCard, type FightConstants, type Fighter, simulateFight } from './fight';
 
-// What a Fight reads from the run, which the Build supplies (`Fighter.hero`, `day`, `goldGained`, `FightCard.heroes`),
+// What a Fight reads from the run, which the Build supplies (`Fighter.hero`, `day`, `goldGained`, `gold`,
+// `reagentsTransformed`, `weaponsBought`, `FightCard.heroes`),
 // on fixture Items shaped like the game's JSON (docs/GAME_DATA.md).
 
 const constants: FightConstants = {
@@ -368,5 +369,206 @@ describe('the run in forms an Item takes in the Fight', () => {
     expect(result.unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
       ['plain', '"the Gold you have gained this run" needs it (Fighter.goldGained)'],
     ]);
+  });
+});
+
+describe('the run’s other counters (Reagents transformed, Weapons bought, Gold you have)', () => {
+  const counter = (attribute: string, times: number) => ({
+    $type: 'TReferenceValuePlayerAttribute',
+    AttributeType: attribute,
+    Target: me,
+    DefaultValue: 0,
+    Modifier: { ModifyMode: 'Multiply', Value: fixed(times), ShouldRound: true },
+  });
+  /** "This has +2 Burn for each Reagent you have transformed this run" (Calcinator). */
+  const calcinator = withAuras(
+    card('calcinator', 0, { CooldownMax: 1000, BurnApplyAmount: 1 }, [
+      { Trigger: fired, Action: { $type: 'TActionPlayerBurnApply', Target: opponent } },
+    ]),
+    [
+      {
+        Action: {
+          $type: 'TAuraActionCardModifyAttribute',
+          AttributeType: 'BurnApplyAmount',
+          Operation: 'Add',
+          Value: counter('Custom_9', 2),
+          Target: self,
+        },
+      },
+    ],
+  );
+  /** "Your items have +Damage equal to 3 times the number of Weapons you have bought this run" (Pyg's Gym). */
+  const gym = withAuras(card('gym', 1, {}), [
+    {
+      Action: {
+        $type: 'TAuraActionCardModifyAttribute',
+        AttributeType: 'DamageAmount',
+        Operation: 'Add',
+        Value: counter('Custom_4', 3),
+        Target: { $type: 'TTargetCardSection', TargetSection: 'SelfHand', ExcludeSelf: true, Conditions: null },
+      },
+    },
+  ]);
+  const cannon = card('cannon', 0, { CooldownMax: 1000, DamageAmount: 1 }, [
+    { Trigger: fired, Action: { $type: 'TActionPlayerDamage', Target: opponent } },
+  ]);
+
+  it('reads what the Build gives (Calcinator, Pyg’s Gym)', () => {
+    const burn = run([calcinator], { reagentsTransformed: 3 });
+    expect(burn.unsupported).toEqual([]);
+    expect(amounts(burn, 'burn')).toEqual([7]);
+    const gymmed = run([cannon, gym], { weaponsBought: 4 });
+    expect(gymmed.unsupported).toEqual([]);
+    expect(amounts(gymmed, 'damage')).toEqual([13]);
+  });
+
+  it('is reported without it', () => {
+    expect(run([calcinator]).unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
+      ['calcinator', '"the Reagents you have transformed this run" needs them (Fighter.reagentsTransformed)'],
+    ]);
+    expect(run([cannon, gym]).unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
+      ['gym', '"the Weapons you have bought this run" needs them (Fighter.weaponsBought)'],
+    ]);
+  });
+
+  /** "At the start of each fight, spend 8 Gold" while you have that much (Dragon Tooth). */
+  const spender = (key: string, socket: number) =>
+    card(key, socket, {}, [
+      {
+        Trigger: started,
+        Action: {
+          $type: 'TActionPlayerModifyAttribute',
+          AttributeType: 'Gold',
+          Operation: 'Subtract',
+          Value: fixed(8),
+          Target: me,
+        },
+        Prerequisites: [
+          {
+            $type: 'TPrerequisitePlayer',
+            Subject: {
+              ...me,
+              Conditions: {
+                $type: 'TPlayerConditionalAttribute',
+                Attribute: 'Gold',
+                ComparisonOperator: 'GreaterThanOrEqual',
+                ComparisonValue: fixed(8),
+              },
+            },
+          },
+        ],
+      },
+    ]);
+  /** "When you spend Gold, gain Shield equal to the amount" (Bootstraps counts Gold spent so). */
+  const purse = card('purse', 5, { ShieldApplyAmount: 0 }, [
+    {
+      Trigger: {
+        $type: 'TTriggerOnPlayerAttributeChanged',
+        Subject: me,
+        AttributeType: 'Gold',
+        ChangeType: 'Loss',
+        Source: null,
+      },
+      Action: {
+        $type: 'TActionPlayerShieldApply',
+        Value: { $type: 'TReferenceValueAttributeChange', DefaultValue: 0, Modifier: null },
+        Target: me,
+      },
+    },
+  ]);
+
+  it('spends the Gold you have, and only while you have enough (Dragon Tooth)', () => {
+    const rich = run([spender('tooth', 0), purse], { gold: 10 }, [], 1000);
+    expect(rich.unsupported).toEqual([]);
+    expect(amounts(rich, 'shield')).toEqual([8]);
+    expect(amounts(run([spender('tooth', 0), purse], { gold: 5 }, [], 1000), 'shield')).toEqual([]);
+  });
+
+  it('reports more than one Item spending Gold "if you have enough", since which pay is unknown', () => {
+    const result = run([spender('tooth', 0), spender('tooth2', 1), purse], { gold: 10 }, [], 50);
+    const reason =
+      'more than one Item on this Board spends Gold “if you have enough”: which of them pay when there isn’t enough for all is not simulated yet';
+    expect(result.unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
+      ['tooth', reason],
+      ['tooth2', reason],
+    ]);
+  });
+
+  it('gains Gold at once, which what reads it sees, and tells "when you gain Gold" (Concealed Dagger)', () => {
+    const dagger = card('dagger', 0, {}, [
+      {
+        Trigger: started,
+        Action: {
+          $type: 'TActionPlayerModifyAttribute',
+          AttributeType: 'Gold',
+          Operation: 'Add',
+          Value: fixed(5),
+          Target: me,
+        },
+      },
+    ]);
+    const tip = card('tip', 1, {}, [
+      {
+        Trigger: {
+          $type: 'TTriggerOnPlayerAttributeChanged',
+          Subject: me,
+          AttributeType: 'Gold',
+          ChangeType: 'Gain',
+          Source: null,
+        },
+        Action: {
+          $type: 'TActionPlayerShieldApply',
+          Value: { $type: 'TReferenceValueAttributeChange', DefaultValue: 0, Modifier: null },
+          Target: me,
+        },
+      },
+    ]);
+    // "Shield equal to the Gold you have", used at 1 s.
+    const wallet = withAuras(card('wallet', 2, { CooldownMax: 1000, ShieldApplyAmount: 0 }, [shield]), [
+      {
+        Action: {
+          $type: 'TAuraActionCardModifyAttribute',
+          AttributeType: 'ShieldApplyAmount',
+          Operation: 'Add',
+          Value: counter('Gold', 1),
+          Target: self,
+        },
+      },
+    ]);
+    const result = run([dagger, tip, wallet], { gold: 10 }, [], 1000);
+    expect(result.unsupported).toEqual([]);
+    expect(amounts(result, 'shield')).toEqual([5, 15]);
+  });
+
+  it('never spends below 0: a spend of more than you have takes what there is (assumed)', () => {
+    const unguarded = spender('tooth', 0);
+    (unguarded.abilities['0'] as Record<string, unknown>).Prerequisites = null;
+    const result = run([unguarded, purse], { gold: 3 }, [], 1000);
+    expect(result.unsupported).toEqual([]);
+    expect(amounts(result, 'shield')).toEqual([3]);
+  });
+
+  it('is reported without the Gold you have', () => {
+    expect(run([spender('tooth', 0)], {}, [], 50).unsupported.map((u) => [u.cardKey, u.reason])).toEqual([
+      ['tooth', '"the Gold you have" needs it (Fighter.gold)'],
+    ]);
+  });
+
+  it('never Levels Up in a Fight, so "when you Level Up" never goes off (Lion Cane)', () => {
+    const cane = card('cane', 0, { ShieldApplyAmount: 5 }, [
+      {
+        Trigger: {
+          $type: 'TTriggerOnPlayerAttributeChanged',
+          Subject: me,
+          AttributeType: 'Level',
+          ChangeType: 'Gain',
+          Source: null,
+        },
+        Action: { $type: 'TActionPlayerShieldApply', Target: me },
+      },
+    ]);
+    const result = run([cane]);
+    expect(result.unsupported).toEqual([]);
+    expect(amounts(result, 'shield')).toEqual([]);
   });
 });

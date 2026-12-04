@@ -136,6 +136,12 @@ export interface Fighter {
   day?: number;
   /** The Gold gained this run before the Fight (`Custom_3`), which "the Gold you have gained this run" reads. */
   goldGained?: number;
+  /** The Gold the player has when the Fight starts. */
+  gold?: number;
+  /** The Reagents transformed this run (`Custom_9`: Calcinator). */
+  reagentsTransformed?: number;
+  /** The Weapons bought this run (`Custom_4`: Pyg's Gym). */
+  weaponsBought?: number;
 }
 
 export interface FightConstants {
@@ -326,8 +332,8 @@ const TEMPO_TAGS = ['Tempo', 'TempoReference'];
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const PLAYER_MODIFY = 'TActionPlayerModifyAttribute';
 /**
- * The player attributes an effect may change in a Fight. Gold and Income are the run's economy: a Fight reads only
- * the Gold gained this run (`Custom_3`), which a Gold gain raises; a condition on Gold itself is reported.
+ * The player attributes an effect may change in a Fight. Gold changes the Gold you have and, when gained, the Gold
+ * gained this run (`Custom_3`), and tells its triggers; Income is the run's economy, which nothing in a Fight reads.
  */
 const PLAYER_MODIFIABLE = new Set(['HealthMax', 'PercentDamageReduction', 'Gold', 'Income']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
@@ -354,7 +360,18 @@ const FLIGHT_OR_DESTROYED = new Set([
 const FLYING_ACTIONS = new Set(['TActionCardFlyingStart', 'TActionCardFlyingStop', 'TActionCardFlyingToggle']);
 const PLAYER_CHANGED = 'TTriggerOnPlayerAttributeChanged';
 /** Player attributes whose changes in a Fight the engine reports to triggers. */
-const TRACKED_PLAYER_CHANGES = new Set(['Health', 'HealthMax', 'Shield', 'Burn', 'Poison', 'Rage', 'Tempo']);
+// Level changes only between Fights, so "when you Level Up" never goes off in one.
+const TRACKED_PLAYER_CHANGES = new Set([
+  'Health',
+  'HealthMax',
+  'Shield',
+  'Burn',
+  'Poison',
+  'Rage',
+  'Tempo',
+  'Gold',
+  'Level',
+]);
 const ENRAGED = 'TTriggerOnPlayerEnraged';
 const ENRAGE_ENDED = 'TTriggerOnPlayerEnrageEnded';
 /** Player attributes that auras set before the Fight starts. */
@@ -539,8 +556,11 @@ interface Player {
   /** Time towards the next Tempo gain, and how much is needed. */
   tempoTimer: number;
   tempoGainCooldownMax: number;
-  /** The Gold gained this run, null when the Build didn't give it. */
+  /** The run's counters, null where the Build didn't give them. */
   goldGained: number | null;
+  gold: number | null;
+  reagentsTransformed: number | null;
+  weaponsBought: number | null;
 }
 
 /** mulberry32: small, fast and seedable, so a Fight replays exactly. */
@@ -668,6 +688,34 @@ function runTypesProblem(card: FightCard, board: readonly FightCard[]): string |
   }
   return null;
 }
+
+/** Whether an Item spends Gold behind "if you have enough Gold" (Dragon Tooth). */
+function spendsGoldIfEnough(card: FightCard): boolean {
+  return card.abilityIds.some((id) => {
+    const ability = card.abilities[id] as Json | undefined;
+    const spends = nodesOf(ability?.Action, PLAYER_MODIFY).some(
+      (a) => a.AttributeType === 'Gold' && a.Operation === 'Subtract',
+    );
+    return spends && nodesOf(ability?.Prerequisites, 'TPlayerConditionalAttribute').some((c) => c.Attribute === 'Gold');
+  });
+}
+
+/** The run's counters a Fight reads from the Build, by player attribute, and the report when one is missing. */
+const RUN_COUNTERS: Record<
+  string,
+  { field: 'goldGained' | 'gold' | 'reagentsTransformed' | 'weaponsBought'; reason: string }
+> = {
+  Custom_3: { field: 'goldGained', reason: '"the Gold you have gained this run" needs it (Fighter.goldGained)' },
+  Gold: { field: 'gold', reason: '"the Gold you have" needs it (Fighter.gold)' },
+  Custom_9: {
+    field: 'reagentsTransformed',
+    reason: '"the Reagents you have transformed this run" needs them (Fighter.reagentsTransformed)',
+  },
+  Custom_4: {
+    field: 'weaponsBought',
+    reason: '"the Weapons you have bought this run" needs them (Fighter.weaponsBought)',
+  },
+};
 
 /** Triggers that know the Item that set them off, and the Item they were about. */
 const NAMES_SOURCE = new Set([
@@ -995,17 +1043,31 @@ export function simulateFight(input: FightInput): FightResult {
     );
     if (days.length > 0 && runs[side].day == null)
       problems.push('"for each day of the run" needs the day (Fighter.day)');
-    const gold = nodesOf(body, 'TReferenceValuePlayerAttribute').filter((v) => v.AttributeType === 'Custom_3');
-    const readers = gold.flatMap((v): Side[] => {
-      const mode = (v.Target as Json | null)?.TargetMode;
+    const sidesOf = (target: unknown): Side[] => {
+      const mode = (target as Json | null)?.TargetMode;
       if (mode === 'Opponent') return [other(side)];
       return mode === 'Both' ? [side, other(side)] : [side];
-    });
-    // A player condition on it could test either player (none in the data yet).
-    const tested = nodesOf(body, 'TPlayerConditionalAttribute').some((c) => c.Attribute === 'Custom_3');
-    if (tested) readers.push(side, other(side));
-    if (readers.some((reader) => players[reader].goldGained == null)) {
-      problems.push('"the Gold you have gained this run" needs it (Fighter.goldGained)');
+    };
+    for (const [attribute, { field, reason }] of Object.entries(RUN_COUNTERS)) {
+      const readers = nodesOf(body, 'TReferenceValuePlayerAttribute')
+        .filter((v) => v.AttributeType === attribute)
+        .flatMap((v) => sidesOf(v.Target));
+      // A player condition tests the player its target picks; elsewhere it could be either.
+      const testing = (node: unknown) =>
+        nodesOf(node, 'TPlayerConditionalAttribute').filter((c) => c.Attribute === attribute).length;
+      const targets = nodesOf(body, 'TTargetPlayerRelative').filter((target) => testing(target.Conditions) > 0);
+      for (const target of targets) readers.push(...sidesOf(target));
+      if (testing(body) > targets.reduce((n, target) => n + testing(target.Conditions), 0)) {
+        readers.push(side, other(side));
+      }
+      if (readers.some((reader) => players[reader][field] == null)) problems.push(reason);
+    }
+    // Each checks "if you have enough" when the Fight starts, before any pays, so with Gold for only some the engine
+    // can't tell which pay.
+    if (spendsGoldIfEnough(card) && board.some((o) => o.key !== card.key && spendsGoldIfEnough(o))) {
+      problems.push(
+        'more than one Item on this Board spends Gold “if you have enough”: which of them pay when there isn’t enough for all is not simulated yet',
+      );
     }
     return problems;
   };
@@ -1693,11 +1755,13 @@ export function simulateFight(input: FightInput): FightResult {
             duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
           p.reductions.push({ percent: signed, until });
         } else if (attribute === 'Gold') {
-          // Gold gained in the Fight counts at once; Gold spent or lost leaves what was gained (owner).
-          if (signed > 0 && p.goldGained != null) {
-            p.goldGained += signed;
-            applyAuras();
-          }
+          // Gold gained in the Fight counts at once; Gold spent or lost leaves what was gained (owner). Gold can't go
+          // below 0 (assumed).
+          if (signed > 0 && p.goldGained != null) p.goldGained += signed;
+          const change = p.gold == null ? signed : Math.max(0, p.gold + signed) - p.gold;
+          if (p.gold != null) p.gold += change;
+          applyAuras();
+          playerChanged(side, 'Gold', change > 0 ? 'Gain' : 'Loss', Math.abs(change), t, source);
         } else if (attribute === 'HealthMax') {
           // A gain raises current Health by as much (bazaardb); a loss brings Health above it down to it (assumed).
           const before = p.health;
@@ -2550,6 +2614,9 @@ function newPlayer(fighter: Fighter): Player {
     tempoTimer: 0,
     tempoGainCooldownMax: fighter.tempoGainCooldownMs ?? TEMPO_GAIN_COOLDOWN_MS,
     goldGained: fighter.goldGained ?? null,
+    gold: fighter.gold ?? null,
+    reagentsTransformed: fighter.reagentsTransformed ?? null,
+    weaponsBought: fighter.weaponsBought ?? null,
   };
 }
 
@@ -2585,5 +2652,8 @@ function playerView(p: Player): PlayerView {
     enragedDurationMax: p.enragedDurationMax,
     tempo: p.tempo,
     goldGained: p.goldGained ?? 0,
+    gold: p.gold ?? 0,
+    reagentsTransformed: p.reagentsTransformed ?? 0,
+    weaponsBought: p.weaponsBought ?? 0,
   };
 }

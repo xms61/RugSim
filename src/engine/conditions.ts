@@ -40,6 +40,12 @@ export interface PlayerView {
   tempo: number;
   /** The Gold the player has gained this run (`Custom_3`). */
   goldGained: number;
+  /** The Gold the player has. */
+  gold: number;
+  /** The Reagents the player has transformed this run (`Custom_9`). */
+  reagentsTransformed: number;
+  /** The Weapons the player has bought this run (`Custom_4`). */
+  weaponsBought: number;
 }
 
 /** What a Fight knows of a player's run, from the Build: null where it wasn't given. */
@@ -79,6 +85,12 @@ const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
   Tempo: 'tempo',
   // "The Gold you have gained this run" (Monocle, Cash Cannon).
   Custom_3: 'goldGained',
+  // "If you have enough Gold" (Dragon Tooth).
+  Gold: 'gold',
+  // "For each Reagent you have transformed this run" (Calcinator, Philosopher's Stone, Retort).
+  Custom_9: 'reagentsTransformed',
+  // "The number of Weapons you have bought this run" (Pyg's Gym).
+  Custom_4: 'weaponsBought',
 };
 
 /** What an attribute is when a card doesn't list it: one use, no multicast. */
