@@ -226,13 +226,13 @@ describe('auras', () => {
   it('are reported when they use something not simulated yet', () => {
     const odd = card('odd', {
       auras: [
-        modify('DamageAmount', 'Add', fixed(1), selfCard, { Prerequisites: [{ $type: 'TPrerequisiteRun' }] }),
+        modify('DamageAmount', 'Add', fixed(1), selfCard, { Prerequisites: [{ $type: 'TPrerequisiteUnknown' }] }),
         modify('DamageAmount', 'Add', { $type: 'TReferenceValueUnknown', Target: selfCard }),
         modify('DamageAmount', 'Add', fixed(1), mySection({ $type: 'TCardConditionalTriggerSource', IsNot: false })),
       ],
     });
     expect(run([odd], 50).unsupported).toEqual([
-      { cardKey: 'odd', ability: 'aura 0', reason: 'prerequisite TPrerequisiteRun is not simulated yet' },
+      { cardKey: 'odd', ability: 'aura 0', reason: 'prerequisite TPrerequisiteUnknown is not simulated yet' },
       { cardKey: 'odd', ability: 'aura 1', reason: 'value TReferenceValueUnknown is not simulated yet' },
       {
         cardKey: 'odd',

@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-03
+last-verified: 2026-12-04
 ---
 
 # Game data
@@ -50,6 +50,7 @@ Card attributes live in a tier's `Attributes` and change during a fight. Data un
 - `Multicast` is how many hits one full cooldown gives, 0.25 s apart; each hit is a use of its own (bazaardb.gg).
 - `AmmoMax` is how many uses an Item has before it must be Reloaded; `Ammo`, in conditions and values, is how many it has left (data: Meat's "when this runs out of Ammo" tests `Ammo` = 0). A `ReloadAmount` of 99 means to full.
 - `Custom_0` to `Custom_12` are per-item counters and parameters; only the item's own abilities and tooltips give them meaning.
+- On a player, `Custom_3` is the Gold gained this run: "the Gold you have gained this run" (Monocle, Cash Cannon, Oinkment, Peacewrought, Orange Julian) reads it with `TReferenceValuePlayerAttribute`, always of `Self`.
 - `Flying`, `Tiny`, `Heated`, `Chilled` are 0/1 or count states that conditions test. `Tiny` is set in the run, never by a card in a Fight (checked 2026-12-03).
 - `BuyPrice`, `SellPrice` matter in combat only where an ability scales with value.
 
@@ -112,12 +113,12 @@ An aura is always on while its prerequisites hold. `TAuraActionCardModifyAttribu
 Any target can carry `Conditions` that filter the cards or players it picks.
 
 ## Conditions
-Card conditions: `TCardConditionalTag` and `HiddenTag` (`Tags` with `Operator` `Any`, `All` or `None`), `Attribute` (`Attribute`, `ComparisonOperator`, `ComparisonValue`), `Size`, `Tier`, `Id`, `Type`, `EnchantmentEligible` (`Enchantment`: the card can take it), `HasEnchantment` (with `Enchantment` null it means no Enchantment: "a non-Enchanted item" is `IsNot` false, "an Enchanted item" `IsNot` true; data: Bedazzler, Covetous Raven, Experimental Garage), `CanCrit`, `Hero`, `PlayerHero`, `TriggerSource`, `AttributeHighest` and `AttributeLowest` (the card with the most or least of an attribute), `SizeLargest`, `SizeSmallest` (these four compare the cards the target's other conditions keep: Jammer's "fastest enemy item" is `AttributeLowest` of `CooldownMax` and with a cooldown; Spices' "your weakest Weapon" names no Weapon, so only cards with some of the attribute count), combined with `TCardConditionalAnd` and `Or`. Most have `IsNot`. Player conditions: `TPlayerConditionalAttribute`. Run conditions (`TRunConditional*`) test the day or hour and are run-only.
+Card conditions: `TCardConditionalTag` and `HiddenTag` (`Tags` with `Operator` `Any`, `All` or `None`), `Attribute` (`Attribute`, `ComparisonOperator`, `ComparisonValue`), `Size`, `Tier`, `Id`, `Type`, `EnchantmentEligible` (`Enchantment`: the card can take it), `HasEnchantment` (with `Enchantment` null it means no Enchantment: "a non-Enchanted item" is `IsNot` false, "an Enchanted item" `IsNot` true; data: Bedazzler, Covetous Raven, Experimental Garage), `CanCrit`, `Hero`, `PlayerHero`, `TriggerSource`, `AttributeHighest` and `AttributeLowest` (the card with the most or least of an attribute), `SizeLargest`, `SizeSmallest` (these four compare the cards the target's other conditions keep: Jammer's "fastest enemy item" is `AttributeLowest` of `CooldownMax` and with a cooldown; Spices' "your weakest Weapon" names no Weapon, so only cards with some of the attribute count), combined with `TCardConditionalAnd` and `Or`. Most have `IsNot`. `PlayerHero` (`IsSameAsPlayerHero`) compares an Item's `Heroes` with its player's hero: "from your Hero" when they include it, "from another Hero" when they name another and not `Common` (Replicator, Space Suit, Sword of Swords, Disguise, Wig Closet, the Skill Jack of All Trades). Player conditions: `TPlayerConditionalAttribute`. Run conditions (`TRunConditional*`) test the day (`CurrentDay` with a `ComparisonOperator`: Coral Armor, Vampire Squid, Birthday Cake, Dandelion Carriage, Coral) or the encounter (`CurrentEncounter` with card conditions: Galactic Translator, "at a Merchant").
 
 Comparison operators: `Equal`, `NotEqual`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`.
 
 ## Prerequisites
-`TPrerequisiteCardCount` (the `Subject` target picks a number of cards that compares to `Amount`; "has an adjacent Aquatic item" is a positional subject compared `Equal` to 1), `TPrerequisitePlayer` (a player target whose conditions hold), `TPrerequisiteCardAttributeComparator` (two attributes compared), and `TPrerequisiteRun` (run-only).
+`TPrerequisiteCardCount` (the `Subject` target picks a number of cards that compares to `Amount`; "has an adjacent Aquatic item" is a positional subject compared `Equal` to 1), `TPrerequisitePlayer` (a player target whose conditions hold), `TPrerequisiteCardAttributeComparator` (two attributes compared), and `TPrerequisiteRun` (a run condition in `Conditions`: the day, which a Fight reads from the Build, or the encounter, which is never another one in a Fight).
 
 ## Values
 | `$type` | Value |

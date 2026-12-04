@@ -17,6 +17,8 @@ export interface CardView {
   hiddenTags: readonly string[];
   templateId: string;
   enchantment: string | null;
+  /** The heroes the card belongs to (`Common` for none); empty when the Fight wasn't given them. */
+  heroes?: readonly string[];
   /** The Enchantments the card can take; null when the Fight wasn't given them. */
   enchantable?: readonly string[] | null;
   canCrit: boolean;
@@ -36,6 +38,14 @@ export interface PlayerView {
   enraged: number;
   enragedDurationMax: number;
   tempo: number;
+  /** The Gold the player has gained this run (`Custom_3`). */
+  goldGained: number;
+}
+
+/** What a Fight knows of a player's run, from the Build: null where it wasn't given. */
+export interface RunView {
+  hero: string | null;
+  day: number | null;
 }
 
 export interface Scope {
@@ -51,6 +61,8 @@ export interface Scope {
   triggerTarget?: CardView;
   /** The Item an attribute change or aura is landing on, which a card value with no target reads. */
   changing?: CardView;
+  /** Each player's run: their hero and the day. */
+  runs?: Record<Side, RunView>;
 }
 
 const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
@@ -65,6 +77,8 @@ const PLAYER_ATTRIBUTES: Record<string, keyof PlayerView> = {
   Enraged: 'enraged',
   EnragedDurationMax: 'enragedDurationMax',
   Tempo: 'tempo',
+  // "The Gold you have gained this run" (Monocle, Cash Cannon).
+  Custom_3: 'goldGained',
 };
 
 /** What an attribute is when a card doesn't list it: one use, no multicast. */
@@ -156,6 +170,7 @@ const CARD_CONDITIONS = new Set([
   'TCardConditionalId',
   'TCardConditionalHasEnchantment',
   'TCardConditionalEnchantmentEligible',
+  'TCardConditionalPlayerHero',
   'TCardConditionalCanCrit',
   'TCardConditionalTriggerSource',
   'TCardConditionalAnd',
@@ -323,11 +338,18 @@ export function valueProblem(value: unknown): string | null {
   return modifier ? valueProblem(modifier.Value) : null;
 }
 
+/** The day of the run, and the encounter, which in a Fight is the Fight itself. */
+const RUN_CONDITIONS = new Set(['TRunConditionalCurrentDay', 'TRunConditionalCurrentEncounter']);
+
 export function prerequisiteProblem(prerequisite: unknown): string | null {
   const p = prerequisite as Json;
   const type = String(p.$type);
   if (type === 'TPrerequisiteCardCount') return targetProblem(p.Subject, true);
   if (type === 'TPrerequisitePlayer') return targetProblem(p.Subject, false);
+  if (type === 'TPrerequisiteRun') {
+    const run = String((p.Conditions as Json | null)?.$type);
+    return RUN_CONDITIONS.has(run) ? null : `run condition ${run} is not simulated yet`;
+  }
   return `prerequisite ${type} is not simulated yet`;
 }
 
@@ -371,6 +393,16 @@ function test(c: Json, card: CardView, scope: Scope): boolean {
     case 'TCardConditionalEnchantmentEligible':
       // An Item whose Enchantments the Fight wasn't given counts as able; Enchanting it is then reported.
       return card.enchantable == null || card.enchantable.includes(String(c.Enchantment));
+    case 'TCardConditionalPlayerHero': {
+      // Compared with the hero of the player whose ability it is; a Common Item is neither theirs nor another
+      // Hero's (owner).
+      const hero = scope.runs?.[scope.source.side].hero;
+      const heroes = card.heroes ?? [];
+      if (hero == null) return false;
+      return c.IsSameAsPlayerHero === true
+        ? heroes.includes(hero)
+        : heroes.length > 0 && !heroes.includes(hero) && !heroes.includes('Common');
+    }
     case 'TCardConditionalCanCrit':
       return card.canCrit;
     case 'TCardConditionalTriggerSource':
@@ -529,6 +561,14 @@ export function prerequisitesHold(prerequisites: unknown, scope: Scope): boolean
     }
     if (p.$type === 'TPrerequisitePlayer') {
       return pickPlayers(p.Subject, scope, 'Self').length > 0;
+    }
+    if (p.$type === 'TPrerequisiteRun') {
+      // "For each day of the run" (Coral Armor). Another encounter (Galactic Translator's Merchant) never holds: a
+      // Fight is its own encounter.
+      const run = p.Conditions as Json | null;
+      const day = scope.runs?.[scope.source.side].day;
+      if (run?.$type !== 'TRunConditionalCurrentDay' || day == null) return false;
+      return compare(day, run.ComparisonOperator, Number(run.CurrentDay ?? 0));
     }
     return false;
   });

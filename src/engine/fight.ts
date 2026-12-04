@@ -11,6 +11,7 @@ import {
   pickPlayers,
   prerequisiteProblem,
   prerequisitesHold,
+  type RunView,
   readsEach,
   resolveValue,
   type Scope,
@@ -46,6 +47,8 @@ export interface FightCard {
   enchantment?: string | null;
   /** The Enchantments the card can take, by name, as the data's `Enchantments` (`Card.enchantments`). */
   enchantments?: Record<string, Enchantment>;
+  /** The heroes the card belongs to, `Common` for none (`Card.heroes`); "your Items from another Hero" needs them. */
+  heroes?: string[];
   /** The card gives itself Types in the run (`Card.gainsTypesInRun`), which a Fight can't know yet. */
   gainsTypesInRun?: boolean;
   /** The card gives other cards Types in the run (`Card.givesTypesInRun`: Photo Booth). */
@@ -127,6 +130,12 @@ export interface Fighter {
    * `TempoGainCooldownMax` use 1000, which fits bazaardb's 1.05 s (assumed for everyone else).
    */
   tempoGainCooldownMs?: number;
+  /** The player's hero, which "your Items from another Hero" compares with. */
+  hero?: string;
+  /** The day of the run, which "for each day of the run" reads. */
+  day?: number;
+  /** The Gold gained this run before the Fight (`Custom_3`), which "the Gold you have gained this run" reads. */
+  goldGained?: number;
 }
 
 export interface FightConstants {
@@ -317,8 +326,8 @@ const TEMPO_TAGS = ['Tempo', 'TempoReference'];
 const OFFENSIVE = new Set(['TActionPlayerDamage', 'TActionPlayerBurnApply', 'TActionPlayerPoisonApply']);
 const PLAYER_MODIFY = 'TActionPlayerModifyAttribute';
 /**
- * The player attributes an effect may change in a Fight. Gold and Income are the run's economy: a Fight never reads
- * them (a condition on Gold is reported), so changing them changes nothing here.
+ * The player attributes an effect may change in a Fight. Gold and Income are the run's economy: a Fight reads only
+ * the Gold gained this run (`Custom_3`), which a Gold gain raises; a condition on Gold itself is reported.
  */
 const PLAYER_MODIFIABLE = new Set(['HealthMax', 'PercentDamageReduction', 'Gold', 'Income']);
 const CARD_ACTIONS = new Set(['TActionCardHaste', 'TActionCardSlow', 'TActionCardFreeze', 'TActionCardCharge']);
@@ -530,6 +539,8 @@ interface Player {
   /** Time towards the next Tempo gain, and how much is needed. */
   tempoTimer: number;
   tempoGainCooldownMax: number;
+  /** The Gold gained this run, null when the Build didn't give it. */
+  goldGained: number | null;
 }
 
 /** mulberry32: small, fast and seedable, so a Fight replays exactly. */
@@ -956,16 +967,64 @@ export function simulateFight(input: FightInput): FightResult {
     player: newPlayer(input.player),
     enemy: newPlayer(input.enemy),
   };
+  const runs: Record<Side, RunView> = {
+    player: { hero: input.player.hero ?? null, day: input.player.day ?? null },
+    enemy: { hero: input.enemy.hero ?? null, day: input.enemy.day ?? null },
+  };
+  /**
+   * What an Item reads of the run that the Build didn't give: the hero, the day, the Gold gained, or the heroes of the
+   * Items on its `board` that it compares with its player's.
+   */
+  const runStateProblems = (card: FightCard, side: Side, board: readonly FightCard[]): string[] => {
+    const body = [
+      ...card.abilityIds.map((id) => card.abilities[id]),
+      ...(card.auraIds ?? []).map((id) => card.auras?.[id]),
+    ];
+    const problems: string[] = [];
+    if (nodesOf(body, 'TCardConditionalPlayerHero').length > 0) {
+      if (runs[side].hero == null)
+        problems.push('an Item from your Hero or another needs the player’s hero (Fighter.hero)');
+      else if (board.some((other) => other.heroes == null)) {
+        problems.push(
+          'an Item from your Hero or another needs the heroes of every Item on its Board (FightCard.heroes)',
+        );
+      }
+    }
+    const days = nodesOf(body, 'TPrerequisiteRun').filter(
+      (p) => (p.Conditions as Json | null)?.$type === 'TRunConditionalCurrentDay',
+    );
+    if (days.length > 0 && runs[side].day == null)
+      problems.push('"for each day of the run" needs the day (Fighter.day)');
+    const gold = nodesOf(body, 'TReferenceValuePlayerAttribute').filter((v) => v.AttributeType === 'Custom_3');
+    const readers = gold.flatMap((v): Side[] => {
+      const mode = (v.Target as Json | null)?.TargetMode;
+      if (mode === 'Opponent') return [other(side)];
+      return mode === 'Both' ? [side, other(side)] : [side];
+    });
+    // A player condition on it could test either player (none in the data yet).
+    const tested = nodesOf(body, 'TPlayerConditionalAttribute').some((c) => c.Attribute === 'Custom_3');
+    if (tested) readers.push(side, other(side));
+    if (readers.some((reader) => players[reader].goldGained == null)) {
+      problems.push('"the Gold you have gained this run" needs it (Fighter.goldGained)');
+    }
+    return problems;
+  };
   const dealt: Record<Side, Dealt> = { player: emptyDealt(), enemy: emptyDealt() };
   const byCard: Record<string, CardStats> = {};
   const unsupported: Unsupported[] = [];
   const events: FightEvent[] = [];
   const cards: CardState[] = [];
+  /** True while the Boards are set up, before every Item is in `cards`. */
+  let settingUp = true;
   const cardAuras: Aura[] = [];
   const listeners: Listener[] = [];
   const playerAuras: Aura[] = [];
   /** Each Item's card before its Enchantment joined it, so a copy takes the Enchantment once. */
   const plainOf = new WeakMap<FightCard, FightCard>();
+
+  /** The cards on a side's Board: as the Build gave them while the Board is set up, then as they are now. */
+  const boardOf = (side: Side): readonly FightCard[] =>
+    settingUp ? input[side].cards : cards.filter((s) => s.side === side).map((s) => s.card);
 
   /** What an Item in one of its forms shows conditions and targets. */
   const viewOf = (card: FightCard, side: Side): CardView => ({
@@ -980,6 +1039,7 @@ export function simulateFight(input: FightInput): FightResult {
     templateId: card.templateId ?? card.key,
     enchantment: card.enchantment ?? null,
     enchantable: card.enchantments ? Object.keys(card.enchantments) : null,
+    heroes: card.heroes,
     canCrit:
       canCritNow(card.attributes) &&
       card.abilityIds.some((id) => crittable((card.abilities[id] as Json | undefined)?.Action)),
@@ -1024,6 +1084,9 @@ export function simulateFight(input: FightInput): FightResult {
       ...fired.map((a) => a.action),
       ...listeners.filter((l) => l.state === state).map((l) => l.ability.action),
     ]);
+    for (const reason of runStateProblems(card, state.side, boardOf(state.side))) {
+      report({ cardKey: card.key, ability: 'run', reason });
+    }
     for (const id of card.auraIds ?? []) {
       const aura = card.auras?.[id] as Json | undefined;
       if (!aura) continue;
@@ -1086,6 +1149,7 @@ export function simulateFight(input: FightInput): FightResult {
       };
     }
   }
+  settingUp = false;
   // Listeners are checked in Board order, the player's Items before the enemy's, each Item's abilities in the order
   // the card lists them; what they set off then runs by Priority (`triggered`).
   const SIDE_ORDER: Record<Side, number> = { player: 0, enemy: 1 };
@@ -1119,6 +1183,7 @@ export function simulateFight(input: FightInput): FightResult {
         }),
     source: source.view,
     players: { player: playerView(players.player), enemy: playerView(players.enemy) },
+    runs,
     random: rng,
     change,
   });
@@ -1627,6 +1692,12 @@ export function simulateFight(input: FightInput): FightResult {
           const until =
             duration?.$type === 'TCombatDuration' ? t + Number(duration.DurationInMs ?? 0) : Number.POSITIVE_INFINITY;
           p.reductions.push({ percent: signed, until });
+        } else if (attribute === 'Gold') {
+          // Gold gained in the Fight counts at once; Gold spent or lost leaves what was gained (owner).
+          if (signed > 0 && p.goldGained != null) {
+            p.goldGained += signed;
+            applyAuras();
+          }
         } else if (attribute === 'HealthMax') {
           // A gain raises current Health by as much (bazaardb); a loss brings Health above it down to it (assumed).
           const before = p.health;
@@ -2069,6 +2140,14 @@ export function simulateFight(input: FightInput): FightResult {
     if (typesProblem && !unsupported.some((u) => u.cardKey === into.key && u.reason === typesProblem)) {
       unsupported.push({ cardKey: into.key, ability: 'types', reason: typesProblem });
     }
+    // The new card may come without heroes, which the Items on its Board that compare heroes then can't read.
+    for (const reader of cards.filter((s) => s.side === target.side && s !== target)) {
+      for (const reason of runStateProblems(reader.card, reader.side, boardOf(reader.side))) {
+        if (!unsupported.some((u) => u.cardKey === reader.card.key && u.reason === reason)) {
+          unsupported.push({ cardKey: reader.card.key, ability: 'run', reason });
+        }
+      }
+    }
     listeners.sort(inOrder);
     applyAuras();
     events.push({
@@ -2470,6 +2549,7 @@ function newPlayer(fighter: Fighter): Player {
     tempo: 0,
     tempoTimer: 0,
     tempoGainCooldownMax: fighter.tempoGainCooldownMs ?? TEMPO_GAIN_COOLDOWN_MS,
+    goldGained: fighter.goldGained ?? null,
   };
 }
 
@@ -2504,5 +2584,6 @@ function playerView(p: Player): PlayerView {
     enraged: p.enraged ? 1 : 0,
     enragedDurationMax: p.enragedDurationMax,
     tempo: p.tempo,
+    goldGained: p.goldGained ?? 0,
   };
 }

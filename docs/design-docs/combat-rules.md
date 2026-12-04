@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-03
+last-verified: 2026-12-04
 ---
 
 # Combat rules
@@ -177,6 +177,15 @@ Rules marked *(engine: not yet)* are settled but the engine doesn't follow them 
 | "{TempoCost}: do this" is an ability with a `Cost` in Tempo: it goes off only if its player has that much Tempo when it applies, and then spends it. Costs in anything but Tempo are reported | data (Cymbal, Trumpet: bazaardb shows their costs as 1 and 2), assumed (when it is paid) |
 | Tempo gained (over time or from `TActionPlayerTempoApply`) and spent tell "when you gain Tempo" and "when you spend Tempo" | data (Puffer Jacket, Straight Edge) |
 | An aura whose value reads the attribute it changes on its own Item, nearly always aura 9, is a tooltip helper that no tier lists as active, so it never applies | data (Cymbal's "{aura.9.mod}" is its second cost, 2, while its `TempoCost` stays 1) |
+
+## The run
+| Rule | Source |
+| :-- | :-- |
+| What a Fight reads of the run comes from the Build: the player's hero (`Fighter.hero`), the day (`Fighter.day`), the Gold gained this run (`Fighter.goldGained`) and each Item's heroes (`FightCard.heroes`). An Item that reads one the Fight wasn't given is reported, also when it comes in a form or Enchantment the Item takes in the Fight, or when an Item on its Board turns into a card without heroes | data (what reads them), assumed |
+| "Your Items from another Hero" are Items of a named hero other than yours; a Common Item is neither from your Hero nor from another. "From your Hero" is an Item whose heroes include yours | owner (2026-12-04: Common is neither) |
+| "For each day of the run" (`TPrerequisiteRun` with `TRunConditionalCurrentDay`) compares the day with the one it names, so Coral Armor's 20 auras, one from each of days 1 to 20 on, add one each per day, and stop growing after day 20 | data (Coral Armor, Coral, Vampire Squid, Birthday Cake, Dandelion Carriage: 20 auras each) |
+| A condition on another encounter (`TRunConditionalCurrentEncounter`: Galactic Translator's "at a Merchant") never holds: a Fight is its own encounter | assumed |
+| "The Gold you have gained this run" (player `Custom_3`) starts at what the Build gives. Gold gained in the Fight (Concealed Dagger's "at the start of each fight") adds to it at once, so what reads it changes in that moment; Gold spent or lost leaves it as it was | owner (2026-12-04: at once), assumed (spent or lost) |
 
 ## Sandstorm and the end of a Fight
 | Rule | Source |
